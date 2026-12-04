@@ -1,0 +1,11 @@
+/kf
+/kf.exe
+/bin/
+/dist/
+.DS_Store
+
+# Third-party reference material (not distributed)
+/FreeCommander.chm
+/sts.exe
+/sts.hlp
+/sts.png

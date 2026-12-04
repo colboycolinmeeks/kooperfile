@@ -1,0 +1,111 @@
+# Makefile for Kooper File (kf), a terminal file manager.
+# Works with GNU make on Linux, macOS and Windows (MSYS2 / Git Bash).
+# Run `make help` to list targets.
+
+APP        := kf
+PKG        := kooperfile
+DEPLOY_DIR := $(HOME)/git/bin
+PREFIX     ?= /usr/local
+BIN_DIR    := bin
+DIST_DIR   := dist
+SNAP_DIR   := $(BIN_DIR)/snapshots
+EXE        := $(shell go env GOEXE)
+BIN        := $(APP)$(EXE)
+PKGS       := ./...
+
+VERSION    := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS    := -s -w
+
+# Platforms built by `make dist`.
+PLATFORMS  := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64 freebsd/amd64
+
+STATICCHECK_VERSION := v0.8.2
+
+.DEFAULT_GOAL := help
+.PHONY: help build release run run-mono run-full install uninstall deploy dist \
+        test test-race test-ui snapshots cover vet fmt fmt-check lint tidy check \
+        dos-compat clean
+
+help: ## Show this help
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+build: ## Build a debug binary (./kf)
+	go build -o $(BIN) .
+
+release: ## Build an optimised, stripped binary (./kf)
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN) .
+
+run: build ## Build and run
+	./$(BIN)
+
+run-mono: build ## Build and run in black and white
+	./$(BIN) --mono
+
+run-full: build ## Build and run filling the whole terminal
+	./$(BIN) --full
+
+install: release ## Install ./kf to $(PREFIX)/bin (override with PREFIX=...)
+	install -d $(DESTDIR)$(PREFIX)/bin
+	install -m 0755 $(BIN) $(DESTDIR)$(PREFIX)/bin/$(BIN)
+
+uninstall: ## Remove kf from $(PREFIX)/bin
+	rm -f $(DESTDIR)$(PREFIX)/bin/$(BIN)
+
+deploy: ## Copy ./kf to ~/git/bin (does not build)
+	@test -f $(BIN) || { echo "$(BIN) not found - run 'make build' or 'make release' first"; exit 1; }
+	@mkdir -p $(DEPLOY_DIR)
+	cp $(BIN) $(DEPLOY_DIR)/.$(BIN).tmp && mv -f $(DEPLOY_DIR)/.$(BIN).tmp $(DEPLOY_DIR)/$(BIN)
+	@echo "Deployed $(BIN) to $(DEPLOY_DIR)/"
+
+dist: ## Cross-compile release binaries into dist/
+	@mkdir -p $(DIST_DIR)
+	@for p in $(PLATFORMS); do \
+		os=$${p%/*}; arch=$${p#*/}; ext=; [ $$os = windows ] && ext=.exe; \
+		out=$(DIST_DIR)/$(APP)-$(VERSION)-$$os-$$arch$$ext; \
+		echo "  $$out"; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o $$out . || exit 1; \
+	done
+
+test: ## Run all tests
+	go test $(PKGS)
+
+test-race: ## Run all tests with the race detector
+	go test -race -count=1 $(PKGS)
+
+test-ui: ## Run only the headless UI tests
+	go test -count=1 -v ./internal/ui/
+
+snapshots: ## Write HTML pictures of the screens to bin/snapshots/
+	@mkdir -p $(SNAP_DIR)
+	KF_SNAPSHOTS=$(abspath $(SNAP_DIR)) go test -count=1 -run TestSnapshots ./internal/ui/
+	@echo "Snapshots written to $(SNAP_DIR)/ - open them in a browser"
+
+cover: ## Run tests with coverage and write bin/coverage.html
+	@mkdir -p $(BIN_DIR)
+	go test -coverpkg=$(PKGS) -coverprofile=$(BIN_DIR)/coverage.out $(PKGS)
+	go tool cover -func=$(BIN_DIR)/coverage.out | tail -n 1
+	go tool cover -html=$(BIN_DIR)/coverage.out -o $(BIN_DIR)/coverage.html
+
+vet: ## Run go vet
+	go vet $(PKGS)
+
+fmt: ## Format all Go code
+	gofmt -s -w .
+
+fmt-check: ## Fail if any Go file is not formatted
+	@out="$$(gofmt -s -l .)"; if [ -n "$$out" ]; then echo "Not formatted:"; echo "$$out"; exit 1; fi
+
+lint: ## Run staticcheck (fetched on demand, pinned version)
+	go run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) $(PKGS)
+
+tidy: ## Tidy go.mod / go.sum
+	go mod tidy
+
+check: fmt-check vet lint test ## Everything CI should run
+
+dos-compat: ## List every DOS-, WIN- and TERM-COMPAT note in the code
+	@grep -rnE --include='*.go' '(DOS|WIN|TERM)-COMPAT' . | sed 's/^\.\///'
+
+clean: ## Remove build output and test cache
+	rm -rf $(BIN_DIR) $(DIST_DIR) $(BIN)
+	go clean -testcache

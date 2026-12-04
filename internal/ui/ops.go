@@ -1,0 +1,692 @@
+package ui
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/colboycolinmeeks/kooperfile/internal/archive"
+	"github.com/colboycolinmeeks/kooperfile/internal/config"
+	"github.com/colboycolinmeeks/kooperfile/internal/fsys"
+	"github.com/colboycolinmeeks/kooperfile/internal/trash"
+)
+
+// target is the item under the cursor: the file in the file window, or
+// the folder in the centre window ("..", the way up, does not count).
+func (a *App) target() (string, fsys.Entry, bool) {
+	p := a.cur()
+	if a.foc == focusDirs {
+		d, ok := p.curDir()
+		if !ok || d.Name == ".." {
+			return "", d, false
+		}
+		return p.path(d.Name), d, true
+	}
+	f, ok := p.curFile()
+	if !ok {
+		return "", f, false
+	}
+	return p.path(f.Name), f, true
+}
+
+// selection is what a command works on: the selected items of the active
+// panel or, when nothing is selected, the item under the cursor.
+func (a *App) selection() []string {
+	if m := a.cur().markedPaths(); len(m) > 0 {
+		return m
+	}
+	if path, _, ok := a.target(); ok {
+		return []string{path}
+	}
+	return nil
+}
+
+// selectedFiles is the selection without folders.
+func (a *App) selectedFiles() []string {
+	var out []string
+	for _, p := range a.selection() {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// absFrom resolves a typed path against the active folder and expands ~.
+func (a *App) absFrom(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if h, err := os.UserHomeDir(); err == nil {
+			p = filepath.Join(h, p[1:])
+		}
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(a.cur().Dir, p)
+	}
+	return filepath.Clean(p)
+}
+
+// focusOn puts the cursor of the active panel on name.
+func (a *App) focusOn(name string) {
+	p := a.cur()
+	if i := indexOf(p.Files, name, -1); i >= 0 {
+		p.fcur = i
+		a.foc = focusFiles
+	} else if i := indexOf(p.Dirs, name, -1); i >= 0 {
+		p.dcur = i
+		a.foc = focusDirs
+	}
+}
+
+// ---------------------------------------------------------------- open, view, edit
+
+// openCurrent is Enter on a file: an archive opens in the archive
+// browser, a checksum file is verified, a program runs, anything else
+// opens as Settings > Enter action says.
+func (a *App) openCurrent() {
+	// ".." is not a target for other commands, but Enter on it goes up.
+	if a.foc == focusDirs {
+		if d, ok := a.cur().curDir(); ok && d.Name == ".." {
+			a.goUp()
+			return
+		}
+	}
+	path, e, ok := a.target()
+	if !ok {
+		return
+	}
+	if e.IsDir {
+		a.chdir(a.hook, path)
+		return
+	}
+	a.openFile(path, e)
+}
+
+func (a *App) openFile(path string, e fsys.Entry) {
+	switch {
+	case archive.Detect(path).IsArchive():
+		a.browseArchive(path)
+		return
+	case a.isArchive(path):
+		a.arcList(path)
+		return
+	}
+	if _, ok := fsys.HashMethodFor(path); ok {
+		a.verifyFile(path)
+		return
+	}
+	if isExecutable(path, e.Mode) {
+		a.execute(path)
+		return
+	}
+	switch a.cfg.EnterAction {
+	case config.EnterView:
+		a.viewFile(path)
+	case config.EnterEdit:
+		a.edit(path)
+	default:
+		a.launch(path)
+	}
+}
+
+// execute runs a program after asking for its parameters.
+func (a *App) execute(path string) {
+	args, ok := a.input("Run "+filepath.Base(path)+" with parameters (Enter = none, Esc = cancel):", "", inputOpts{history: a.inputHist["args"]})
+	if !ok {
+		return
+	}
+	a.remember("args", args)
+	line := quote(path)
+	if args != "" {
+		line += " " + args
+	}
+	if err := a.runForeground(a.shellCmd(line), filepath.Dir(path), true); err != nil {
+		a.flash(err.Error())
+	}
+}
+
+// launch opens a file with the configured launcher for its extension, or
+// the desktop's associated program.
+// WIN-COMPAT: FreeCommander uses the Windows file associations; Kooper
+// File uses its own launchers first, then open / xdg-open / start.
+func (a *App) launch(path string) {
+	if l, ok := a.cfg.Launcher(fsys.Ext(filepath.Base(path))); ok {
+		line := a.expandFor(l.Command, path, []string{path})
+		if err := a.runForeground(a.shellCmd(line), filepath.Dir(path), false); err != nil {
+			a.errorBox("Open", err.Error())
+		}
+		return
+	}
+	if err := openDefault(path); err != nil {
+		a.errorBox("Open", err.Error())
+	}
+}
+
+// openWith runs a program chosen by the user on the selection.
+func (a *App) openWith() {
+	sel := a.selection()
+	if len(sel) == 0 {
+		return
+	}
+	prog, ok := a.input("Open with program (the selected names are added at the end):", "", inputOpts{history: a.inputHist["openwith"]})
+	if !ok || prog == "" {
+		return
+	}
+	a.remember("openwith", prog)
+	line := prog
+	for _, s := range sel {
+		line += " " + quote(s)
+	}
+	if err := a.runForeground(a.shellCmd(line), a.cur().Dir, false); err != nil {
+		a.flash(err.Error())
+	}
+}
+
+// viewCurrent is F3: the internal viewer, or the archive browser for an
+// archive. On a folder it works out the folder's size.
+func (a *App) viewCurrent() {
+	path, e, ok := a.target()
+	if !ok {
+		return
+	}
+	if e.IsDir {
+		a.sizeOf([]string{path})
+		return
+	}
+	if archive.Detect(path).IsArchive() {
+		a.browseArchive(path)
+		return
+	}
+	a.viewFile(path)
+}
+
+func (a *App) viewFile(path string) {
+	data, trunc, err := readForView(path)
+	if err != nil {
+		a.errorBox("View", err.Error())
+		return
+	}
+	a.viewer(path, data, trunc)
+}
+
+// editCurrent is F4.
+func (a *App) editCurrent() {
+	if path, e, ok := a.target(); ok && !e.IsDir {
+		a.edit(path)
+	}
+}
+
+func (a *App) edit(path string) {
+	line := a.editorCmd() + " " + quote(path)
+	if err := a.runForeground(a.shellCmd(line), filepath.Dir(path), false); err != nil {
+		a.errorBox("Edit", err.Error())
+	}
+}
+
+// newFile is Shift+F4: create a file (or open an existing one) and edit it.
+func (a *App) newFile() {
+	def := ""
+	if path, e, ok := a.target(); ok && !e.IsDir {
+		def = filepath.Base(path)
+	}
+	name, ok := a.input("Create and edit a file - name:", def, inputOpts{fresh: true})
+	if !ok || name == "" {
+		return
+	}
+	path := a.absFrom(name)
+	if !fsys.Exists(path) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			a.errorBox("New file", err.Error())
+			return
+		}
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err != nil {
+			a.errorBox("New file", err.Error())
+			return
+		}
+		f.Close()
+	}
+	a.edit(path)
+	a.reload()
+	if filepath.Dir(path) == a.cur().Dir {
+		a.focusOn(filepath.Base(path))
+	}
+}
+
+// printSelected prints the selected files.
+func (a *App) printSelected() {
+	files := a.selectedFiles()
+	if len(files) == 0 {
+		return
+	}
+	if !a.yes(fmt.Sprintf("Print %d files? [Y]/n", len(files)), "") {
+		return
+	}
+	if err := a.printFile(files...); err != nil {
+		a.errorBox("Print", err.Error())
+		return
+	}
+	a.flash(fmt.Sprintf("%d files sent to the printer", len(files)))
+}
+
+// exit is Alt+F4 / Alt+X.
+func (a *App) exit() { a.quit = true }
+
+// ---------------------------------------------------------------- delete
+
+const (
+	opTrash = iota
+	opPermanent
+	opWipe
+)
+
+var deleteNames = []string{"Move to the trash", "Delete permanently", "Wipe (overwrite, then delete)"}
+
+// deleteDialog is Del (trash), Shift+Del (permanent) and Shift+Ctrl+Del
+// (wipe). The method can still be changed in the dialog.
+func (a *App) deleteDialog(op int) {
+	sel := a.selection()
+	if len(sel) == 0 {
+		return
+	}
+	if op == opTrash && !a.cfg.UseTrash {
+		op = opPermanent
+	}
+	f, d := countKinds(sel)
+	what := filepath.Base(sel[0])
+	if len(sel) > 1 {
+		what = fmt.Sprintf("%d files and %d folders", f, d)
+	}
+	if a.cfg.ConfirmErase || op == opWipe {
+		passes := 0
+		fields := []field{
+			fLabel("Delete " + what + "?"),
+			fChoice("Method:", &op, deleteNames...),
+		}
+		if op == opWipe {
+			fields = append(fields, fChoice("Overwrite passes:", &passes, "1", "3", "7"))
+		}
+		if d > 0 {
+			fields = append(fields, fLabel("Folders are deleted with everything in them."))
+		}
+		if !a.form("Delete", fields, formOpts{ok: "Delete", focus: 1}) {
+			return
+		}
+		a.deletePaths(sel, op, []int{1, 3, 7}[passes])
+		return
+	}
+	a.deletePaths(sel, op, 1)
+}
+
+func (a *App) deletePaths(paths []string, op, passes int) {
+	var errs []string
+	done := map[string]bool{}
+	err := a.runTask(deleteNames[op], func(t *task) error {
+		for i, p := range paths {
+			if t.Canceled() {
+				return fsys.ErrCanceled
+			}
+			t.Status(p)
+			t.Progress(int64(i), int64(len(paths)))
+			var err error
+			switch op {
+			case opTrash:
+				err = trash.Move(p)
+			case opWipe:
+				err = fsys.Wipe(p, passes, t.Canceled)
+			default:
+				err = fsys.Remove(p)
+			}
+			if errors.Is(err, fsys.ErrCanceled) {
+				return err
+			}
+			if err != nil {
+				errs = append(errs, err.Error())
+				continue
+			}
+			done[p] = true
+		}
+		return nil
+	})
+	for p := range done {
+		_ = a.notes.Set(p, "")
+		a.unmark(p)
+	}
+	a.reload()
+	switch {
+	case len(errs) > 0:
+		a.errorBox("Delete", errs...)
+	case errors.Is(err, fsys.ErrCanceled):
+		a.flash(fmt.Sprintf("Canceled: %d items deleted", len(done)))
+	default:
+		a.flash(fmt.Sprintf("%d items deleted", len(done)))
+	}
+}
+
+// ---------------------------------------------------------------- rename
+
+// renameCurrent is F2: rename the item under the cursor, or the selected
+// items with Multi rename.
+func (a *App) renameCurrent() {
+	if len(a.cur().markedPaths()) > 1 {
+		a.multiRename()
+		return
+	}
+	path, _, ok := a.target()
+	if !ok {
+		return
+	}
+	a.rename(path)
+}
+
+func (a *App) rename(path string) {
+	old := filepath.Base(path)
+	o := inputOpts{}
+	// Like FreeCommander, start with the cursor before the extension.
+	if ext := fsys.Ext(old); ext != "" && !strings.HasPrefix(old, ".") {
+		o.setCursor, o.cursorAt = true, len([]rune(old))-len([]rune(ext))-1
+	}
+	name, ok := a.input("Rename "+old+" to:", old, o)
+	if !ok || name == "" || name == old {
+		return
+	}
+	dst, err := fsys.Rename(path, name)
+	if err != nil {
+		a.errorBox("Rename", err.Error())
+		return
+	}
+	a.notes.Move(path, dst)
+	p := a.cur()
+	if p.Marked[old] {
+		delete(p.Marked, old)
+		p.Marked[name] = true
+	}
+	a.reload()
+	if filepath.Dir(dst) == p.Dir {
+		a.focusOn(name)
+	}
+}
+
+// ---------------------------------------------------------------- comments
+
+// comment is Alt+C: a description stored for the file (FreeCommander
+// keeps these in descript.ion; Kooper File keeps its own store).
+func (a *App) comment() {
+	path, e, ok := a.target()
+	if !ok {
+		return
+	}
+	text, ok := a.input("Comment for "+clip(e.Name, 40)+" (Esc = leave unchanged):", a.notes.Get(path), inputOpts{})
+	if !ok {
+		return
+	}
+	if err := a.notes.Set(path, text); err != nil {
+		a.errorBox("Comment", err.Error())
+		return
+	}
+	if text != "" && a.view != viewComment {
+		a.flash("Comment saved. F9 cycles the file window to show comments.")
+	}
+}
+
+// ---------------------------------------------------------------- properties
+
+// properties is Alt+Enter.
+func (a *App) properties() {
+	sel := a.selection()
+	if len(sel) == 0 {
+		return
+	}
+	if len(sel) > 1 {
+		var files, dirs int
+		var bytes int64
+		a.runTask("Properties", func(t *task) error {
+			for _, p := range sel {
+				t.Status(p)
+				if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+					dirs++
+					n, b := fsys.TreeSize(p)
+					files += n
+					bytes += b
+				} else if err == nil {
+					files++
+					bytes += fi.Size()
+				}
+			}
+			return nil
+		})
+		a.info("Properties",
+			fmt.Sprintf("%d items selected in %s", len(sel), a.cur().Dir),
+			fmt.Sprintf("Contains: %d files, %d folders", files, dirs),
+			fmt.Sprintf("Size:     %s (%s bytes)", human(bytes), commas(uint64(bytes))))
+		return
+	}
+	p := sel[0]
+	fi, err := os.Lstat(p)
+	if err != nil {
+		a.errorBox("Properties", err.Error())
+		return
+	}
+	kind := "File"
+	if ext := fsys.Ext(fi.Name()); ext != "" && !fi.IsDir() {
+		kind = strings.ToUpper(ext) + " file"
+	}
+	lines := []string{"Name:      " + fi.Name(), "Location:  " + filepath.Dir(p)}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		t, _ := os.Readlink(p)
+		kind = "Link"
+		lines = append(lines, "Points to: "+t)
+		if tfi, err := os.Stat(p); err == nil {
+			fi = tfi
+		}
+	}
+	size := fi.Size()
+	if fi.IsDir() {
+		kind = "Folder"
+		var n int
+		a.runTask("Size of "+filepath.Base(p), func(t *task) error {
+			n, size = fsys.TreeSize(p)
+			return nil
+		})
+		lines = append(lines, fmt.Sprintf("Contains:  %d files", n))
+		a.cur().sizes[filepath.Base(p)] = size
+	}
+	at, _ := fsys.GetAttrs(p)
+	lines = append(lines,
+		"Type:      "+kind,
+		fmt.Sprintf("Size:      %s (%s bytes)", human(size), commas(uint64(size))),
+		"Modified:  "+fi.ModTime().Format("2006-01-02 15:04:05"),
+		"Mode:      "+fi.Mode().String(),
+		"Attribs:   "+at.String())
+	if c := a.notes.Get(p); c != "" {
+		lines = append(lines, "Comment:   "+c)
+	}
+	a.info("Properties", lines...)
+}
+
+// ---------------------------------------------------------------- attributes
+
+// attributes is Shift+Enter / Alt+A: FreeCommander's Attributes /
+// Timestamp dialog. With several items each attribute starts as "?"
+// (leave unchanged).
+// WIN-COMPAT: Archive, System and Hidden are Windows attributes; on other
+// systems only Read-only (the write permission bits) can be changed.
+func (a *App) attributes() {
+	sel := a.selection()
+	if len(sel) == 0 {
+		return
+	}
+	support := fsys.AttrSupport()
+	var bits [4]int
+	for i := range bits {
+		bits[i] = -1
+	}
+	stamp := ""
+	if len(sel) == 1 {
+		at, err := fsys.GetAttrs(sel[0])
+		if err != nil {
+			a.errorBox("Attributes", err.Error())
+			return
+		}
+		for i := range bits {
+			bits[i] = boolInt(at.Get(i))
+		}
+		if fi, err := os.Stat(sel[0]); err == nil {
+			stamp = fi.ModTime().Format("2006-01-02 15:04:05")
+		}
+	}
+	now := false
+	recurse := false
+	var fields []field
+	names := [4]string{"Archive", "System", "Hidden", "Read-only"}
+	for i := range bits {
+		f := fTri(names[i], &bits[i])
+		f.binary = len(sel) == 1
+		f.off = !support[i]
+		fields = append(fields, f)
+	}
+	fields = append(fields,
+		fText("Modified (yyyy-mm-dd hh:mm):", &stamp),
+		fCheck("Set to the current date and time", &now),
+		fCheck("Include subfolders", &recurse))
+	var when time.Time
+	ok := a.form("Attributes / Timestamp", fields, formOpts{width: 60, validate: func() string {
+		when = time.Time{}
+		if now || strings.TrimSpace(stamp) == "" {
+			return ""
+		}
+		t, err := parseStamp(stamp)
+		if err != nil {
+			return err.Error()
+		}
+		when = t
+		return ""
+	}})
+	if !ok {
+		return
+	}
+	if now {
+		when = time.Now()
+	}
+	if len(sel) == 1 && !now {
+		if fi, err := os.Stat(sel[0]); err == nil && when.Equal(fi.ModTime().Truncate(time.Second)) {
+			when = time.Time{}
+		}
+	}
+	var errs []string
+	apply := func(p string) {
+		at, err := fsys.GetAttrs(p)
+		if err != nil {
+			errs = append(errs, err.Error())
+			return
+		}
+		for i, v := range bits {
+			if v >= 0 && support[i] && at.Get(i) != (v == 1) {
+				at.Toggle(i)
+			}
+		}
+		if err := fsys.SetAttrs(p, at); err != nil {
+			errs = append(errs, err.Error())
+		}
+		if !when.IsZero() {
+			if err := os.Chtimes(p, when, when); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
+	}
+	for _, p := range sel {
+		if recurse {
+			_ = filepath.WalkDir(p, func(q string, d os.DirEntry, err error) error {
+				if err == nil {
+					apply(q)
+				}
+				return nil
+			})
+		} else {
+			apply(p)
+		}
+	}
+	a.reload()
+	if len(errs) > 0 {
+		a.errorBox("Attributes", errs...)
+	}
+}
+
+// parseStamp reads "2006-01-02 15:04:05", with the time optional.
+func parseStamp(s string) (time.Time, error) {
+	for _, l := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04", "2006-01-02"} {
+		if t, err := time.ParseInLocation(l, strings.TrimSpace(s), time.Local); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("bad date %q: use yyyy-mm-dd hh:mm:ss", s)
+}
+
+// ---------------------------------------------------------------- favorite tools
+
+// expandFor fills in the %f %n %d %o %m placeholders for file f, plus any
+// extra placeholder/value pairs, in a single pass so that substituted text
+// is never scanned again.
+func (a *App) expandFor(cmd, f string, marked []string, extra ...string) string {
+	var qm []string
+	for _, m := range marked {
+		qm = append(qm, quote(m))
+	}
+	name := ""
+	if f != "" {
+		name = filepath.Base(f)
+	}
+	pairs := append([]string{}, extra...)
+	pairs = append(pairs,
+		"%f", quote(f),
+		"%n", quote(notFlag(name)),
+		"%d", quote(a.cur().Dir),
+		"%o", quote(a.other().Dir),
+		"%m", strings.Join(qm, " "),
+		"%%", "%",
+	)
+	return strings.NewReplacer(pairs...).Replace(cmd)
+}
+
+// runTool runs a favorite tool (Alt+1..0) on the selection: once with all
+// of it when the command uses %m, otherwise once per item.
+func (a *App) runTool(u config.UserFunc) {
+	paths := a.selection()
+	run := func(line string) {
+		if err := a.runForeground(a.shellCmd(line), a.cur().Dir, u.Pause); err != nil {
+			a.flash(err.Error())
+		}
+	}
+	switch {
+	case len(paths) == 0:
+		run(a.expandFor(u.Command, "", nil))
+	case strings.Contains(u.Command, "%m") || !strings.ContainsAny(u.Command, "%"):
+		run(a.expandFor(u.Command, paths[0], paths))
+	default:
+		for _, p := range paths {
+			run(a.expandFor(u.Command, p, []string{p}))
+		}
+	}
+	a.reload()
+}
+
+// remember adds a line to a prompt's history.
+func (a *App) remember(key, s string) {
+	if s == "" {
+		return
+	}
+	h := a.inputHist[key]
+	for i, v := range h {
+		if v == s {
+			h = append(h[:i], h[i+1:]...)
+			break
+		}
+	}
+	h = append(h, s)
+	if len(h) > 30 {
+		h = h[len(h)-30:]
+	}
+	a.inputHist[key] = h
+}

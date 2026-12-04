@@ -1,0 +1,140 @@
+ ┌───────────────────────────────────────────────────────────────────────────┐
+ │ KOOPER FILE 1.00  -  kf                                  >> HELP FILE <<  │
+ │ The Stereo Shell screen, with FreeCommander commands and keys.            │
+ │ Esc opens the menu bar (the cyan line); every command is in a menu.       │
+ ├───────────────────────────────────────────────────────────────────────────┤
+ │                            >> Function keys <<                            │
+ │                            ───────────────────                            │
+ │ F1 .................. This help.        Shift+F1  View settings menu      │
+ │ F2 .................. Rename (several selected: Multi rename)             │
+ │ F3 .................. View file (archive: browse it; folder: its size)    │
+ │ F4 .................. Edit file.        Shift+F4  Create a file and edit  │
+ │ F5 .................. Copy with dialog. Shift+F5  Copy at once            │
+ │ F6 .................. Move with dialog. Shift+F6  Move at once            │
+ │ F7 .................. New folder (a|b two, a/b/c nested). Shift+F7 Tree   │
+ │ F8, Del ............. Delete (to the trash).  Shift+Del  Permanently      │
+ │ Shift+Ctrl+Del ...... Wipe: overwrite, then delete                        │
+ │ F9 .................. File windows show dates / times / comments          │
+ │ F10 ................. Dual / one panel.  Shift+F10  Context menu          │
+ │ F11 ................. Fill the terminal / classic 80x25 page              │
+ │ F12 ................. Settings                                            │
+ ├───────────────────────────────────────────────────────────────────────────┤
+ │                         >> Alt + function keys <<                         │
+ │                         ─────────────────────────                         │
+ │ Alt+F1 / Alt+F2 ..... Drive (place) menu of the left / right panel        │
+ │ Alt+F4, Alt+X ....... Exit                                                │
+ │ Alt+F5 / Alt+F6 ..... Pack / Unpack                                       │
+ │ Alt+F7, Ctrl+F ...... Search                                              │
+ │ Alt+F9 / Ctrl+F9 .... Size of all folders / of the selected folders       │
+ │ Ctrl+F3..Ctrl+F6 .... Sort by name, extension, date, size (again: reverse)│
+ ├───────────────────────────────────────────────────────────────────────────┤
+ │                              >> Selecting <<                              │
+ │                              ───────────────                              │
+ │ Space ............... Select item and move down (a folder: its size too)  │
+ │ Ins, Shift+Up/Down .. Select item and move                                │
+ │ + / - ............... Select / unselect group (*.txt;*.doc  ~*.bak  re:..)│
+ │ * ................... Invert selection                                    │
+ │ Ctrl+A .............. Select all                                          │
+ │ Alt++ / Alt+- ....... Select / unselect files with the same extension     │
+ │ Ctrl+S .............. Show only the selected files                        │
+ │ letters ............. Quick search; Up/Down next match, Esc closes it     │
+ ├───────────────────────────────────────────────────────────────────────────┤
+ │                              >> Clipboard <<                              │
+ │                              ───────────────                              │
+ │ Ctrl+X / C / V ...... Cut / copy / paste files                            │
+ │ Alt+Ins ............. Copy full path + name as text                       │
+ │ Shift+Alt+Ins ....... Copy name as text                                   │
+ │ Ctrl+Alt+Ins ........ Copy the folder path as text                        │
+ ├───────────────────────────────────────────────────────────────────────────┤
+ │                               >> Folders <<                               │
+ │                               ─────────────                               │
+ │ Enter ............... Open: folder, archive, checksum file, program, file │
+ │ Backspace, Ctrl+PgUp  Up one level.      Ctrl+Home, Ctrl+\  Root          │
+ │ Alt+G ............... Go to folder (Tab completes)                        │
+ │ Alt+Left / Right .... Back / forward.    Alt+Down  History                │
+ │ Alt+Up, Alt+F ....... Favorites (Favorites menu adds and edits them)      │
+ │ Alt+Y / Ctrl+Y ...... Set filter / quick filter (narrows as you type)     │
+ │ Ctrl+B .............. Plain view: every file below the folder in one list │
+ │ Alt+T ............... Tree                                                │
+ │ Ctrl+E / Ctrl+U ..... Same folder in the other panel / swap panels        │
+ │ Alt+V / Alt+S ....... Compare folders / synchronize folders               │
+ │ Ctrl+R .............. Refresh                                             │
+ ├───────────────────────────────────────────────────────────────────────────┤
+ │                                >> Files <<                                │
+ │                                ───────────                                │
+ │ Alt+Enter ........... Properties                                          │
+ │ Shift+Enter, Alt+A .. Attributes / timestamp                              │
+ │ Alt+M ............... Multi rename: [N] [N2-5] [E] [C] [D] [T] [P] masks  │
+ │ Ctrl+K .............. Create checksums (MD5, SHA1, SHA256, SHA512)        │
+ │ Ctrl+PgDn ........... Open archive                                        │
+ │ Ctrl+Q .............. Quick view: the other side shows the file           │
+ │ Alt+C ............... Comment (F9 shows comments in the file windows)     │
+ ├───────────────────────────────────────────────────────────────────────────┤
+ │                                >> Tools <<                                │
+ │                                ───────────                                │
+ │ Ctrl+Space .......... Command line: Ctrl+J inserts the name, Ctrl+O the   │
+ │                       path, Ctrl+Space the folder; Up/Down: history       │
+ │ Ctrl+D .............. Shell (type exit to come back)                      │
+ │ Alt+1 .. Alt+0 ...... Favorite tools (defined in the settings file)       │
+ ├───────────────────────────────────────────────────────────────────────────┤
+ │                            >> Moving around <<                            │
+ │                            ───────────────────                            │
+ │ Tab ................. Other panel                                         │
+ │ Left / Right ........ Walk left files - folders - right files             │
+ │ Esc ................. Menu bar; Left/Right change menu, letters choose    │
+ │ Mouse ............... Click moves, double click opens, middle button      │
+ │                       selects, right button opens the context menu; click │
+ │                       a menu title or a function key on the bottom lines  │
+ ├───────────────────────────────────────────────────────────────────────────┤
+ │                               >> Dialogs <<                               │
+ │                               ─────────────                               │
+ │ Tab or Up/Down move between fields, Space or Left/Right change a choice   │
+ │ or tick box, Enter confirms, Esc cancels.  In text fields Ctrl+U clears   │
+ │ the line and Ctrl+W deletes a word.  Long jobs run in the background      │
+ │ with a progress bar; Esc asks whether to cancel.                          │
+ │                                                                           │
+ │ When copying, a file that is already there brings up: [Y]es, [A]ll,       │
+ │ [O]lder all (overwrite only older files), [N]o, [S]kip all, [R]ename.     │
+ │ The copy dialog sets the same for the whole job, with an Include only     │
+ │ filter.                                                                   │
+ ├───────────────────────────────────────────────────────────────────────────┤
+ │                     >> Not available in a terminal <<                     │
+ │                     ─────────────────────────────────                     │
+ │ A terminal cannot send Ctrl+H, Ctrl+I, Ctrl+M, Ctrl+digits or             │
+ │ Shift+Ctrl+letters, so those FreeCommander shortcuts are in the menus.    │
+ │ Multi rename is Alt+M (Ctrl+M is Enter); favorite folders are Alt+Up      │
+ │ (Ctrl+1..0); insert path on the command line is Ctrl+O (Ctrl+P).          │
+ │ Windows-only features (network drives, thumbnails, tabs, the Windows      │
+ │ context menu) are left out.                                               │
+ ├───────────────────────────────────────────────────────────────────────────┤
+ │                        >> Internal file viewer <<                         │
+ │                        ──────────────────────────                         │
+ │ PgUp/PgDn, Left/Right  Page up / down                                     │
+ │ Up/Down, Home/End ... Line up / down, top / end                           │
+ │ Space ............... Search; Enter continues                             │
+ │ F1 .................. Hex / text                                          │
+ │ F2 .................. Print through the print spooler                     │
+ │ Esc ................. Close                                               │
+ ├───────────────────────────────────────────────────────────────────────────┤
+ │                            >> Command line <<                             │
+ │                            ──────────────────                             │
+ │ kf [options] [left-dir] [right-dir]                                       │
+ │   --mono         black and white       --ansi     terminal's own colours  │
+ │   --classic      80x25 page            --full     fill the terminal       │
+ │   --config FILE  use another settings file                                │
+ │   --cwd-file F   write the active folder to F on exit (see README: kfcd)  │
+ │   --version      show the version                                         │
+ │ The NO_COLOR environment variable also selects black and white.           │
+ ├───────────────────────────────────────────────────────────────────────────┤
+ │                            >> Settings file <<                            │
+ │                            ───────────────────                            │
+ │ Settings are kept in kf.json in your config directory, for example        │
+ │ ~/.config/kooperfile/kf.json or ~/Library/Application Support/kooperfile. │
+ │ Set KF_CFG to the full path of a settings file to keep it elsewhere.      │
+ │ Favorite tools, launchers, favorites and external archivers (7z, rar,     │
+ │ lha, arj) are defined there.  In commands %f %n %d %o %m are replaced by  │
+ │ the file, its name, this folder, the other folder and the selection.      │
+ │                                                                           │
+ │ This help is plain text and can be replaced: put your own kf.hlp next     │
+ │ to the settings file.                                                     │
+ └───────────────────────────────────────────────────────────────────────────┘
