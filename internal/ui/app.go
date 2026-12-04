@@ -17,11 +17,9 @@ import (
 	"github.com/colboycolinmeeks/kooperfile/internal/fsys"
 )
 
-// Product names shown on the status line.
-const (
-	AppName = "Kooper File"
-	Version = "1.00"
-)
+// AppName is the product name shown on the screen. The version is in
+// version.go.
+const AppName = "Kooper File"
 
 // focus says which window of the hooked side has the cursor.
 type focus int

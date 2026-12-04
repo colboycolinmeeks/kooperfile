@@ -203,6 +203,7 @@ func (a *App) buildCommands() {
 	// Help
 	a.addCmd(H, "help", "&Contents", "F1", a.showHelp)
 	a.addCmd(H, "keys", "&Keyboard shortcuts", "", a.showKeys)
+	a.addCmd(H, "whatsnew", "&What's new in "+Version, "", a.whatsNew)
 	a.addCmd(H, "about", "&About...", "", a.about)
 
 	a.addCmd("", "menu", "Menu bar", "Esc", func() { a.menuBar(0) })
@@ -252,7 +253,7 @@ func (a *App) buildMenus() {
 				append([]mItem{{text: "&Favorite tools", sub: a.toolsMenu}},
 					a.items("definetools", "-", "run", "shell")...)...)
 		}},
-		{"&Help", func() []mItem { return a.items("help", "keys", "-", "about") }},
+		{"&Help", func() []mItem { return a.items("help", "keys", "-", "whatsnew", "about") }},
 	}
 }
 

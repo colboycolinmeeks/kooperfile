@@ -5,6 +5,9 @@ A twin-window ("stereo") file manager for the terminal. Its screen is the
 centre folder window, the classic colours, with a black-and-white scheme too.
 Its commands, menus and keyboard shortcuts follow **FreeCommander XE**.
 
+The current version is **1.0.0 "First Release"**. Help → What's new lists
+the changes in each version, and `kf --version` shows the build details.
+
 ```
 ╔══ Volume of / = Macintosh HD ══╦═══════════╗╔══ Volume of / = Macintosh HD ══╗
 ║ /Users/me/sts                  ║ Chg. Dir. ║║ /Users/me/zdir                 ║
@@ -42,14 +45,14 @@ build from source with `make install`.
 Needs Go 1.24 or newer. Pure Go, with no C toolchain needed.
 
 ```sh
-make build        # ./kf (debug)
-make release      # ./kf (stripped)
+make build        # bin/kf (debug)
+make release      # bin/kf (stripped)
 make run          # build and run
 make test         # unit and headless UI tests
 make check        # fmt-check, vet, staticcheck, tests
 make dist         # cross-compile macOS / Linux / Windows / FreeBSD into dist/
 make install      # copy to /usr/local/bin (PREFIX=... to change)
-make deploy       # copy ./kf to ~/git/bin
+make deploy       # copy bin/kf to ~/git/bin
 make snapshots    # HTML pictures of the screens in bin/snapshots/
 make dos-compat   # list every DOS-, WIN- and TERM-COMPAT note in the code
 make help         # all targets
@@ -66,7 +69,7 @@ kf [options] [left-dir] [right-dir]
   --full          fill the whole terminal (default)
   --config FILE   settings file to use (default: $KF_CFG, else the config dir)
   --cwd-file F    write the active folder to F on exit
-  --version
+  --version       show the version, release and build information
 ```
 
 ### Leaving `kf` in the last folder
@@ -197,7 +200,7 @@ UTF-8 are shown as DOS code page 437.
 - **Placeholders** (each one shell-quoted): `%f` file path, `%n` file name, `%d` active folder, `%o` other folder, `%m` the selection.
 - **`favorites`**: a favorite with `other` sets both panels.
 - **`launchers`**: open files of an extension with a program. Without one, the system's default application is used.
-- **`size_format`**: `short` (default) shows sizes as Finder does, `20 KB`, `5.5 MB`: in 1000s on macOS and in 1024s elsewhere, like FreeCommander and Windows. `bytes` shows exact sizes, `20,457`. The bottom border always shows the other form for the file under the cursor. F12 changes it too.
+- **`size_format`**: `short` (default) shows sizes as Finder does, `20 KB`, `5.5 MB`: in 1000s on macOS and in 1024s elsewhere, like FreeCommander and Windows. `bytes` shows exact sizes, `20,457`. The free space at the bottom of each panel follows the same setting. The bottom border always shows the other form for the file under the cursor. F12 changes it too.
 - **`enter_action`**: what Enter does to a file. `open` (default), `view` or `edit`.
 - **`archivers`**: external programs for 7z, xz, bz2, lzh, arj and rar, using `%a` archive, `%m` files and `%d` target folder. zip, tar and tar.gz are built in.
 

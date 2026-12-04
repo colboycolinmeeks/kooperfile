@@ -11,10 +11,16 @@ DIST_DIR   := dist
 SNAP_DIR   := $(BIN_DIR)/snapshots
 EXE        := $(shell go env GOEXE)
 BIN        := $(APP)$(EXE)
+OUT        := $(BIN_DIR)/$(BIN)
 PKGS       := ./...
 
-VERSION    := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS    := -s -w
+# The version lives in internal/ui/version.go (const Version); the git
+# commit is recorded by Go itself and the build date is stamped here.
+VERSION    ?= $(shell sed -n 's/^const Version = "\(.*\)"/\1/p' internal/ui/version.go)
+BUILD_DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+VERSION_PKG := github.com/colboycolinmeeks/kooperfile/internal/ui
+STAMP      := -X $(VERSION_PKG).BuildDate=$(BUILD_DATE)
+LDFLAGS    := -s -w $(STAMP)
 
 # Platforms built by `make dist`.
 PLATFORMS  := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64 freebsd/amd64
@@ -22,40 +28,45 @@ PLATFORMS  := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 wi
 STATICCHECK_VERSION := v0.8.2
 
 .DEFAULT_GOAL := help
-.PHONY: help build release run run-mono run-full install uninstall deploy dist \
+.PHONY: help version build release run run-mono run-full install uninstall deploy dist \
         test test-race test-ui snapshots cover vet fmt fmt-check lint tidy check \
         dos-compat clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-build: ## Build a debug binary (./kf)
-	go build -o $(BIN) .
+version: ## Print the version (from internal/ui/version.go)
+	@echo $(VERSION)
 
-release: ## Build an optimised, stripped binary (./kf)
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN) .
+build: ## Build a debug binary (bin/kf)
+	@mkdir -p $(BIN_DIR)
+	go build -ldflags "$(STAMP)" -o $(OUT) .
+
+release: ## Build an optimised, stripped binary (bin/kf)
+	@mkdir -p $(BIN_DIR)
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(OUT) .
 
 run: build ## Build and run
-	./$(BIN)
+	./$(OUT)
 
 run-mono: build ## Build and run in black and white
-	./$(BIN) --mono
+	./$(OUT) --mono
 
 run-full: build ## Build and run filling the whole terminal
-	./$(BIN) --full
+	./$(OUT) --full
 
-install: release ## Install ./kf to $(PREFIX)/bin (override with PREFIX=...)
+install: release ## Install bin/kf to $(PREFIX)/bin (override with PREFIX=...)
 	install -d $(DESTDIR)$(PREFIX)/bin
-	install -m 0755 $(BIN) $(DESTDIR)$(PREFIX)/bin/$(BIN)
+	install -m 0755 $(OUT) $(DESTDIR)$(PREFIX)/bin/$(BIN)
 
 uninstall: ## Remove kf from $(PREFIX)/bin
 	rm -f $(DESTDIR)$(PREFIX)/bin/$(BIN)
 
-deploy: ## Copy ./kf to ~/git/bin (does not build)
-	@test -f $(BIN) || { echo "$(BIN) not found - run 'make build' or 'make release' first"; exit 1; }
+deploy: ## Copy bin/kf to ~/git/bin (does not build)
+	@test -f $(OUT) || { echo "$(OUT) not found - run 'make build' or 'make release' first"; exit 1; }
 	@mkdir -p $(DEPLOY_DIR)
-	cp $(BIN) $(DEPLOY_DIR)/.$(BIN).tmp && mv -f $(DEPLOY_DIR)/.$(BIN).tmp $(DEPLOY_DIR)/$(BIN)
-	@echo "Deployed $(BIN) to $(DEPLOY_DIR)/"
+	cp $(OUT) $(DEPLOY_DIR)/.$(BIN).tmp && mv -f $(DEPLOY_DIR)/.$(BIN).tmp $(DEPLOY_DIR)/$(BIN)
+	@echo "Deployed $(OUT) to $(DEPLOY_DIR)/"
 
 dist: ## Cross-compile release binaries into dist/
 	@mkdir -p $(DIST_DIR)

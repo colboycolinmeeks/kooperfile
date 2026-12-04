@@ -1,7 +1,9 @@
-/kf
-/kf.exe
+# Build output (make build / make release / make dist / make cover)
 /bin/
 /dist/
+# Old builds made in the project root
+/kf
+/kf.exe
 .DS_Store
 
 # Third-party reference material (not distributed)

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
@@ -91,18 +90,6 @@ func (a *App) shell() {
 	if err != nil {
 		a.flash(err.Error())
 	}
-}
-
-// about is Help > About.
-func (a *App) about() {
-	a.info("About "+AppName,
-		AppName+" "+Version+" - a two-panel file manager for the terminal.",
-		"",
-		"The screen follows Stereo Shell 4.10 (1993) for DOS;",
-		"the commands, menus and keys follow FreeCommander XE.",
-		"",
-		fmt.Sprintf("Built with %s for %s/%s.", runtime.Version(), runtime.GOOS, runtime.GOARCH),
-		"Settings: "+a.cfg.File())
 }
 
 // backupSettings is Tools > Backup all settings: the settings and the

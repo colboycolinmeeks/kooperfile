@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/gdamore/tcell/v2"
 
@@ -28,15 +29,20 @@ func run() error {
 		full    = flag.Bool("full", false, "fill the whole terminal")
 		cfgPath = flag.String("config", "", "settings file to use (default $"+config.EnvVar+" or the user config dir)")
 		cwdFile = flag.String("cwd-file", "", "write the active folder to this file on exit")
-		version = flag.Bool("version", false, "print the version and exit")
+		version = flag.Bool("version", false, "show the version, release and build information")
 	)
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Usage: kf [options] [left-dir] [right-dir]\n\n%s K%s - twin-window file manager.\n\nOptions:\n", ui.AppName, ui.Version)
+		fmt.Fprintf(os.Stderr, "%s %s - a twin-window file manager\n\nUsage: kf [options] [left-dir] [right-dir]\n\nOptions:\n", ui.AppName, ui.VersionString())
 		flag.PrintDefaults()
+		fmt.Fprintf(os.Stderr, "\nPress Esc in kf for the menus, F1 for help; Help > What's new lists the changes.\n")
 	}
 	flag.Parse()
 	if *version {
-		fmt.Printf("kf (%s) %s\n", ui.AppName, ui.Version)
+		settings := *cfgPath
+		if settings == "" {
+			settings = config.Path()
+		}
+		fmt.Println(strings.Join(ui.VersionReport(settings), "\n"))
 		return nil
 	}
 	if flag.NArg() > 2 {

@@ -157,9 +157,11 @@ func (a *App) fileLine(p *Panel, f fsys.Entry, iw int, marked bool) string {
 	}
 }
 
-// countLine is "14 files 262111744 bytes free", shortened to fit. With a
-// selection it is FreeCommander's "2/14 sel. 21.7K" instead, and with a
-// filter "06/14 files".
+// countLine is "14 files 1.3 TB free": the free space follows the size
+// format setting, as the file sizes do ("262,111,744 bytes free" with
+// exact sizes, falling back to the short form when that does not fit).
+// With a selection it is FreeCommander's "2/14 sel. 22 KB" instead, and
+// with a filter "06/14 files".
 func (a *App) countLine(p *Panel, w int) string {
 	if p.Err != nil {
 		return p.Err.Error()
@@ -174,10 +176,12 @@ func (a *App) countLine(p *Panel, w int) string {
 	if f, d, b := p.markedCounts(); f+d > 0 {
 		n = fmt.Sprintf("%d/%d sel. %s", f+d, len(p.Files)+len(p.Dirs)-boolInt(len(p.Dirs) > 0 && p.Dirs[0].Name == ".."), human(b))
 	}
-	for _, s := range []string{
-		fmt.Sprintf("%s %d bytes free", n, p.Vol.Free),
-		fmt.Sprintf("%s %s free", n, human(int64(p.Vol.Free))),
-	} {
+	var tries []string
+	if a.cfg.SizeFormat == config.SizeBytes {
+		tries = append(tries, fmt.Sprintf("%s %s bytes free", n, commas(p.Vol.Free)))
+	}
+	tries = append(tries, fmt.Sprintf("%s %s free", n, human(int64(p.Vol.Free))))
+	for _, s := range tries {
 		if width(s) <= w {
 			return s
 		}

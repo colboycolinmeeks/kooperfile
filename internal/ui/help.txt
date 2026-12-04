@@ -1,7 +1,8 @@
  ┌───────────────────────────────────────────────────────────────────────────┐
- │ KOOPER FILE 1.00  -  kf                                  >> HELP FILE <<  │
+ │ KOOPER FILE 1.0.0 "First Release"  -  kf                  >> HELP FILE << │
  │ The Stereo Shell screen, with FreeCommander commands and keys.            │
  │ Esc opens the menu bar (the cyan line); every command is in a menu.       │
+ │ Help > What's new lists the changes; kf --version, the build details.     │
  ├───────────────────────────────────────────────────────────────────────────┤
  │                            >> Function keys <<                            │
  │                            ───────────────────                            │
