@@ -65,6 +65,8 @@ type Theme struct {
 	MenuSelHt tcell.Style
 	MenuOff   tcell.Style
 	Input     tcell.Style
+	InputSel  tcell.Style // selected text in an input field
+	InputOff  tcell.Style // an input field of a dialog that does not have focus
 	ViewText  tcell.Style
 	ViewBar   tcell.Style
 	ViewFound tcell.Style
@@ -113,7 +115,9 @@ func colourTheme(c func(int) tcell.Color) *Theme {
 		MenuSel:   st(cLightCyan, cBlack),
 		MenuSelHt: st(cYellow, cBlack),
 		MenuOff:   st(cDarkGray, cCyan),
-		Input:     st(cYellow, cBlack),
+		Input:     st(cWhite, cBlue),
+		InputSel:  st(cBlack, cLightGray),
+		InputOff:  st(cLightGray, cBlue),
 		ViewText:  st(cWhite, cBlue),
 		ViewBar:   st(cBlack, cCyan),
 		ViewFound: st(cBlack, cYellow),
@@ -152,6 +156,8 @@ func monoTheme() *Theme {
 		MenuSelHt: r.Underline(true),
 		MenuOff:   n.Dim(true),
 		Input:     r,
+		InputSel:  b.Underline(true),
+		InputOff:  r,
 		ViewText:  n,
 		ViewBar:   r,
 		ViewFound: r,

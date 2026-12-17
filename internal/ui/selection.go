@@ -216,7 +216,7 @@ func (a *App) saveSelectionFile() {
 		a.flash("Nothing is selected")
 		return
 	}
-	file, ok := a.input("Save the selection to file:", filepath.Join(a.cfg.Dir(), "selection.txt"), inputOpts{complete: pathComplete(p.Dir, false)})
+	file, ok := a.input("Save the selection to file:", filepath.Join(a.cfg.Dir(), "selection.txt"), inputOpts{title: "Save selection", complete: pathComplete(p.Dir, false)})
 	if !ok || file == "" {
 		return
 	}
@@ -230,7 +230,7 @@ func (a *App) saveSelectionFile() {
 // loadSelectionFile selects the names listed in a file.
 func (a *App) loadSelectionFile() {
 	p := a.cur()
-	file, ok := a.input("Load the selection from file:", filepath.Join(a.cfg.Dir(), "selection.txt"), inputOpts{complete: pathComplete(p.Dir, false)})
+	file, ok := a.input("Load the selection from file:", filepath.Join(a.cfg.Dir(), "selection.txt"), inputOpts{title: "Load selection", complete: pathComplete(p.Dir, false)})
 	if !ok || file == "" {
 		return
 	}

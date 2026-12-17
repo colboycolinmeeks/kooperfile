@@ -426,7 +426,7 @@ func (a *App) browseArchive(path string) {
 				want[n] = true
 			}
 			dest := a.other().Dir
-			if d, ok := a.input(fmt.Sprintf("Unpack %d files to:", len(want)), dest, inputOpts{complete: pathComplete(a.cur().Dir, true)}); ok && d != "" {
+			if d, ok := a.input(fmt.Sprintf("Unpack %d files to:", len(want)), dest, inputOpts{title: "Unpack", complete: pathComplete(a.cur().Dir, true)}); ok && d != "" {
 				dest = a.absFrom(d)
 				var n int
 				var err error

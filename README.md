@@ -5,7 +5,7 @@ A twin-window ("stereo") file manager for the terminal. Its screen is the
 centre folder window, the classic colours, with a black-and-white scheme too.
 Its commands, menus and keyboard shortcuts follow **FreeCommander XE**.
 
-The current version is **1.0.0 "First Release"**. Help → What's new lists
+The current version is **1.1.0 "Easy Rename"**. Help → What's new lists
 the changes in each version, and `kf --version` shows the build details.
 
 ```

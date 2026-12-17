@@ -10,7 +10,7 @@ import (
 // Version is the Kooper File release number (semantic versioning). Bump it,
 // and add an entry at the top of Releases, for every release. The Makefile
 // reads it from this file.
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 // RepoURL is the project's home on GitHub.
 const RepoURL = "https://github.com/colboycolinmeeks/kooperfile"
@@ -29,6 +29,31 @@ type Release struct {
 
 // Releases lists every release, newest first. Releases[0] must be Version.
 var Releases = []Release{
+	{
+		Version: "1.1.0",
+		Name:    "Easy Rename",
+		Date:    "2026-12-17",
+		Notes: []string{
+			"── Dialogs ──",
+			"  • Rename, new folder, go to folder, new file, comments and the other",
+			"    questions now open in a box in the middle of the screen instead of",
+			"    on the bottom lines. Esc, [ Cancel ] or the right mouse button",
+			"    cancels; Enter or [ OK ] confirms.",
+			"  • The command line and the quick filter stay on the bottom lines, so",
+			"    the file list stays in view.",
+			"",
+			"── Rename ──",
+			"  • Rename (F2) starts with the name selected but not the dot and the",
+			"    extension: type to replace the whole name and keep the extension.",
+			"  • Left goes to the start of the name and Right to its end, dropping",
+			"    the selection; Backspace or Delete removes the selected text.",
+			"  • Folders and names such as .bashrc are selected whole.",
+			"  • Copying or moving one item within its own folder (F5/F6) selects",
+			"    just the name in the target, the same way.",
+			"  • Input fields are easier to read: white on blue, with selected text",
+			"    in black on grey.",
+		},
+	},
 	{
 		Version: "1.0.0",
 		Name:    "First Release",

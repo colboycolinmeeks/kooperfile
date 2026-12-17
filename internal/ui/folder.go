@@ -49,7 +49,7 @@ func (a *App) driveMenu(s int) {
 // newFolder is F7. "a|b" makes several folders and "a/b/c" a nested one,
 // as in FreeCommander.
 func (a *App) newFolder() {
-	name, ok := a.input("New folder (a|b makes two folders, a/b/c nested ones):", "", inputOpts{})
+	name, ok := a.input("New folder (a|b makes two folders, a/b/c nested ones):", "", inputOpts{title: "New folder"})
 	if !ok || name == "" {
 		return
 	}
@@ -84,7 +84,7 @@ func (a *App) newFolder() {
 // its folder and puts the cursor on it.
 func (a *App) gotoFolder() {
 	p := a.cur()
-	dir, ok := a.input("Go to folder (Tab completes):", p.Dir, inputOpts{fresh: true,
+	dir, ok := a.input("Go to folder (Tab completes):", p.Dir, inputOpts{title: "Go to folder", fresh: true,
 		history: a.inputHist["goto"], complete: pathComplete(p.Dir, true)})
 	if !ok || dir == "" {
 		return
@@ -298,7 +298,8 @@ func (a *App) quickFilter() {
 	p := a.cur()
 	old := p.Quick
 	_, ok := a.input("Quick filter (Enter keeps it, Esc removes it):", p.Quick, inputOpts{
-		live: func(s string) { a.setQuick(s) },
+		bottom: true,
+		live:   func(s string) { a.setQuick(s) },
 	})
 	if !ok {
 		a.setQuick(old)
@@ -508,7 +509,7 @@ func (a *App) addFavorite(both bool) {
 	if both {
 		f.Other = a.other().Dir
 	}
-	name, ok := a.input("Name of the favorite:", filepath.Base(f.Path), inputOpts{fresh: true})
+	name, ok := a.input("Name of the favorite:", filepath.Base(f.Path), inputOpts{title: "Favorite", fresh: true})
 	if !ok {
 		return
 	}
@@ -564,11 +565,11 @@ func (a *App) editFavorites() {
 		case ev.Key() == tcell.KeyDelete:
 			a.cfg.Favorites = append(fs[:i], fs[i+1:]...)
 		case ev.Key() == tcell.KeyF2:
-			if n, ok := a.input("Name:", fs[i].Name, inputOpts{}); ok && n != "" {
+			if n, ok := a.input("Name:", fs[i].Name, inputOpts{title: "Favorite"}); ok && n != "" {
 				fs[i].Name = n
 			}
 		case ev.Key() == tcell.KeyF4:
-			if n, ok := a.input("Folder:", fs[i].Path, inputOpts{complete: pathComplete(a.cur().Dir, true)}); ok && n != "" {
+			if n, ok := a.input("Folder:", fs[i].Path, inputOpts{title: "Favorite", complete: pathComplete(a.cur().Dir, true)}); ok && n != "" {
 				fs[i].Path = a.absFrom(n)
 			}
 		case ctrl && ev.Key() == tcell.KeyUp && i > 0:

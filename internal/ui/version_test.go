@@ -59,7 +59,7 @@ func TestWhatsNewAndAbout(t *testing.T) {
 	h.want("What's new in " + Version)
 	h.typeText("w")
 	h.want("What's new in " + AppName + " " + Version)
-	h.want("Version " + Version + " — First Release")
+	h.want("Version " + Version + " — " + ReleaseName())
 	h.key(tcell.KeyEscape, 0, 0)
 
 	h.key(tcell.KeyEscape, 0, 0)

@@ -133,7 +133,7 @@ func (a *App) openFile(path string, e fsys.Entry) {
 
 // execute runs a program after asking for its parameters.
 func (a *App) execute(path string) {
-	args, ok := a.input("Run "+filepath.Base(path)+" with parameters (Enter = none, Esc = cancel):", "", inputOpts{history: a.inputHist["args"]})
+	args, ok := a.input("Run "+filepath.Base(path)+" with parameters (Enter = none, Esc = cancel):", "", inputOpts{title: "Run", history: a.inputHist["args"]})
 	if !ok {
 		return
 	}
@@ -170,7 +170,7 @@ func (a *App) openWith() {
 	if len(sel) == 0 {
 		return
 	}
-	prog, ok := a.input("Open with program (the selected names are added at the end):", "", inputOpts{history: a.inputHist["openwith"]})
+	prog, ok := a.input("Open with program (the selected names are added at the end):", "", inputOpts{title: "Open with", history: a.inputHist["openwith"]})
 	if !ok || prog == "" {
 		return
 	}
@@ -231,7 +231,7 @@ func (a *App) newFile() {
 	if path, e, ok := a.target(); ok && !e.IsDir {
 		def = filepath.Base(path)
 	}
-	name, ok := a.input("Create and edit a file - name:", def, inputOpts{fresh: true})
+	name, ok := a.input("Create and edit a file - name:", def, inputOpts{title: "New file", fresh: true})
 	if !ok || name == "" {
 		return
 	}
@@ -367,6 +367,22 @@ func (a *App) deletePaths(paths []string, op, passes int) {
 
 // ---------------------------------------------------------------- rename
 
+// nameSel is the part of path's last element to select for editing, in
+// runes from the start of path: the name without its extension, or the
+// whole name for folders and names such as ".bashrc".
+func nameSel(path string) (from, to int) {
+	base := filepath.Base(path)
+	from = len([]rune(path)) - len([]rune(base))
+	to = len([]rune(path))
+	if fi, err := os.Stat(path); err == nil && fi.IsDir() {
+		return from, to
+	}
+	if ext := fsys.Ext(base); ext != "" && !strings.HasPrefix(base, ".") {
+		to -= len([]rune(ext)) + 1
+	}
+	return from, to
+}
+
 // renameCurrent is F2: rename the item under the cursor, or the selected
 // items with Multi rename.
 func (a *App) renameCurrent() {
@@ -383,12 +399,11 @@ func (a *App) renameCurrent() {
 
 func (a *App) rename(path string) {
 	old := filepath.Base(path)
-	o := inputOpts{}
-	// Like FreeCommander, start with the cursor before the extension.
-	if ext := fsys.Ext(old); ext != "" && !strings.HasPrefix(old, ".") {
-		o.setCursor, o.cursorAt = true, len([]rune(old))-len([]rune(ext))-1
-	}
-	name, ok := a.input("Rename "+old+" to:", old, o)
+	// The name is selected without its extension, so typing replaces just
+	// the name; Left goes to its start and Right to its end.
+	from, to := nameSel(path)
+	skip := len([]rune(path)) - len([]rune(old)) // the folder part of path
+	name, ok := a.input("Rename "+old+" to:", old, inputOpts{title: "Rename", sel: &[2]int{from - skip, to - skip}})
 	if !ok || name == "" || name == old {
 		return
 	}
@@ -418,7 +433,7 @@ func (a *App) comment() {
 	if !ok {
 		return
 	}
-	text, ok := a.input("Comment for "+clip(e.Name, 40)+" (Esc = leave unchanged):", a.notes.Get(path), inputOpts{})
+	text, ok := a.input("Comment for "+clip(e.Name, 40)+" (Esc = leave unchanged):", a.notes.Get(path), inputOpts{title: "Comment"})
 	if !ok {
 		return
 	}

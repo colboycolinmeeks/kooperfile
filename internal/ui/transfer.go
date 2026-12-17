@@ -58,8 +58,20 @@ func (a *App) copyDialog(move bool) {
 	if a.single || a.other().Dir == a.cur().Dir {
 		target = a.cur().Dir
 	}
-	if len(srcs) == 1 && target == a.cur().Dir && !move {
-		target = fsys.UniqueName(srcs[0])
+	targetField := fText("", &target)
+	if len(srcs) == 1 && target == a.cur().Dir {
+		// Copying or moving within the folder is mostly a rename: select
+		// the file name without its extension.
+		target = srcs[0]
+		if !move {
+			target = fsys.UniqueName(srcs[0])
+		}
+		if fi, err := os.Stat(srcs[0]); err == nil && fi.IsDir() {
+			from := len([]rune(target)) - len([]rune(filepath.Base(target)))
+			targetField = targetField.selecting(from, len([]rune(target)))
+		} else {
+			targetField = targetField.selecting(nameSel(target))
+		}
 	} else if !strings.HasSuffix(target, string(filepath.Separator)) {
 		target += string(filepath.Separator)
 	}
@@ -75,7 +87,7 @@ func (a *App) copyDialog(move bool) {
 	}
 	ok := a.form(verb, []field{
 		fLabel(verb + " " + what + " to:"),
-		fText("", &target),
+		targetField,
 		fText("Only files (*.txt;*.doc):", &filter),
 		fChoice("If the target exists:", &mode, overNames...),
 	}, formOpts{ok: verb, focus: 1, width: 64, validate: func() string {

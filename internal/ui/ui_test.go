@@ -264,9 +264,49 @@ func TestRenameKeepsExtension(t *testing.T) {
 	h := start(t, left, right, 80, 25)
 	h.key(tcell.KeyF2, 0, 0)
 	h.want("Rename ASP_NOTE.TXT to:")
-	h.typeText("S") // the cursor starts before ".TXT"
+	h.key(tcell.KeyRight, 0, 0) // drop the selection, cursor before ".TXT"
+	h.typeText("S")
 	h.key(tcell.KeyEnter, 0, 0)
 	exists(t, filepath.Join(left, "ASP_NOTES.TXT"), true)
+}
+
+func TestRenameSelectsName(t *testing.T) {
+	left, right := fixture(t)
+	h := start(t, left, right, 80, 25)
+	h.key(tcell.KeyF2, 0, 0)
+	h.typeText("NEW") // replaces "ASP_NOTE", keeps ".TXT"
+	h.key(tcell.KeyEnter, 0, 0)
+	exists(t, filepath.Join(left, "NEW.TXT"), true)
+
+	h.key(tcell.KeyF2, 0, 0)
+	h.key(tcell.KeyLeft, 0, 0) // start of the name, selection dropped
+	h.typeText("A")
+	h.key(tcell.KeyEnter, 0, 0)
+	exists(t, filepath.Join(left, "ANEW.TXT"), true)
+
+	h.key(tcell.KeyF2, 0, 0)
+	h.want("[ Cancel ]")
+	h.typeText("X")
+	h.key(tcell.KeyEscape, 0, 0)
+	exists(t, filepath.Join(left, "ANEW.TXT"), true)
+	if h.contains("[ Cancel ]") {
+		t.Errorf("the dialog should be gone:\n%s", h.dump())
+	}
+}
+
+func TestEditSelection(t *testing.T) {
+	e := newEdit("/x/report.final.pdf", false)
+	e.selectRange(nameSel("/x/report.final.pdf"))
+	if e.selA != 3 || e.selB != 15 {
+		t.Fatalf("selection = %d..%d", e.selA, e.selB)
+	}
+	e.key(tcell.NewEventKey(tcell.KeyBackspace2, 0, 0))
+	if e.String() != "/x/.pdf" || e.pos != 3 {
+		t.Errorf("Backspace should remove the selection: %q at %d", e.String(), e.pos)
+	}
+	if f, to := nameSel("/x/.bashrc"); f != 3 || to != 10 {
+		t.Errorf("dot file should be selected whole: %d..%d", f, to)
+	}
 }
 
 func TestMultiRename(t *testing.T) {

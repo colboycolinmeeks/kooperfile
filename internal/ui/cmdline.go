@@ -25,6 +25,7 @@ func (a *App) commandLine() {
 		e.insert(s + " ")
 	}
 	line, ok := a.input(clipLeft(p.Dir, a.lay.w-4)+">", "", inputOpts{
+		bottom:   true,
 		history:  a.cmdHist,
 		complete: func(s string) []string { return a.completeWord(s) },
 		keys: func(ev *tcell.EventKey, e *editLine) bool {
@@ -97,7 +98,7 @@ func (a *App) shell() {
 func (a *App) backupSettings() {
 	home, _ := os.UserHomeDir()
 	dir, ok := a.input("Back up the settings to folder:", filepath.Join(home, "kf-settings-backup"),
-		inputOpts{complete: pathComplete(a.cur().Dir, true)})
+		inputOpts{title: "Settings", complete: pathComplete(a.cur().Dir, true)})
 	if !ok || dir == "" {
 		return
 	}
@@ -130,7 +131,7 @@ func (a *App) backupSettings() {
 func (a *App) restoreSettings() {
 	home, _ := os.UserHomeDir()
 	dir, ok := a.input("Restore the settings from folder:", filepath.Join(home, "kf-settings-backup"),
-		inputOpts{complete: pathComplete(a.cur().Dir, true)})
+		inputOpts{title: "Settings", complete: pathComplete(a.cur().Dir, true)})
 	if !ok || dir == "" {
 		return
 	}
