@@ -376,6 +376,63 @@ func TestSortKeys(t *testing.T) {
 	h.want("(rev)")
 }
 
+// Ctrl+O reaches the sort orders where macOS keeps Ctrl+F3..F6.
+func TestSortMenu(t *testing.T) {
+	left, right := fixture(t)
+	h := start(t, left, right, 80, 25)
+	h.key(tcell.KeyCtrlO, 0, tcell.ModCtrl)
+	h.want("Reverse order")
+	h.typeText("e")
+	if p := h.app.cur(); p.Sort != fsys.SortExt || p.Files[0].Name != "README.1ST" {
+		t.Errorf("Ctrl+O, E should sort by extension: %v %s", p.Sort, p.Files[0].Name)
+	}
+	if h.contains("Reverse order") {
+		t.Errorf("choosing an order should close the menu")
+	}
+}
+
+// Selected items, the cursor and the two together each have a background
+// of their own in every scheme.
+func TestSelectionStandsOut(t *testing.T) {
+	for _, scheme := range []string{config.SchemeClassic, config.SchemeANSI, config.SchemeMono} {
+		for i, s := range NewTheme(scheme).Side {
+			bg := func(st tcell.Style) tcell.Color { _, b, _ := st.Decompose(); return b }
+			if bg(s.Marked) == bg(s.Text) || bg(s.Marked) == bg(s.Cursor) {
+				t.Errorf("%s side %d: selected items need their own background", scheme, i)
+			}
+			if s.MarkedCursor == s.Cursor || s.MarkedCursor == s.Marked {
+				t.Errorf("%s side %d: the cursor on a selected item looks like another state", scheme, i)
+			}
+			if scheme != config.SchemeMono && bg(s.MarkedCursor) == bg(s.Cursor) {
+				t.Errorf("%s side %d: the cursor hides that an item is selected", scheme, i)
+			}
+		}
+	}
+}
+
+// Space selects the file a quick search found, and ends the search.
+func TestSpaceMarksDuringQuickSearch(t *testing.T) {
+	left, right := fixture(t)
+	h := start(t, left, right, 80, 25)
+	h.typeText("ch")
+	h.want("search: ch_")
+	h.typeText(" ")
+	p := h.app.cur()
+	if !p.Marked["CHANGES.TXT"] || len(p.Marked) != 1 {
+		t.Errorf("Space should mark CHANGES.TXT: %v", p.Marked)
+	}
+	if f, _ := p.curFile(); f.Name != "FILE_ID.DIZ" {
+		t.Errorf("Space should move down, cursor on %s", f.Name)
+	}
+	if h.app.finding {
+		t.Errorf("Space should end the quick search")
+	}
+	h.typeText(" ")
+	if !p.Marked["FILE_ID.DIZ"] {
+		t.Errorf("a second Space should mark the next file: %v", p.Marked)
+	}
+}
+
 func TestQuickSearchAndFilter(t *testing.T) {
 	left, right := fixture(t)
 	h := start(t, left, right, 80, 25)

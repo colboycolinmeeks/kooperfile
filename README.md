@@ -118,10 +118,11 @@ right mouse button opens the context menu for the selection.
 | Alt+F7, Ctrl+F | Search (name, text, date, size, duplicates) |
 | Alt+F9 / Ctrl+F9 | Size of all folders / of the selected folders |
 | Ctrl+F3 … Ctrl+F6 | Sort by name, extension, date, size (again: reverse) |
+| Ctrl+O | Sort menu: N, E, D or S (for Macs, where macOS keeps Ctrl+F3 … F6) |
 | Space / Ins / Shift+↑↓ | Select and move down (Space on a folder also sizes it) |
 | `+` / `-` / `*` / Ctrl+A | Select group / unselect group / invert / select all |
 | Alt+`+` / Alt+`-` | Select / unselect files with the same extension |
-| letters | Quick search: ↑/↓ next match, Esc closes it |
+| letters | Quick search: ↑/↓ next match, Space selects, Esc closes it |
 | Ctrl+X / Ctrl+C / Ctrl+V | Cut / copy / paste files |
 | Alt+Ins / Shift+Alt+Ins / Ctrl+Alt+Ins | Copy paths / names / the folder as text |
 | Enter | Open: folder, archive, checksum file (verify), program, or the file |
@@ -156,7 +157,9 @@ a menu title on the status line, or a key on the bottom bar.
 
 If your terminal keeps F1/F10/F11 or Alt for itself, use the menus (Esc) or
 click the bottom bar. On macOS, turn on "Use Option as Meta key" (Terminal) or
-"Left Option key: Esc+" (iTerm2) for Alt.
+"Left Option key: Esc+" (iTerm2) for Alt. macOS also keeps Ctrl+F2 … Ctrl+F8
+for moving the keyboard focus: sort with Ctrl+O instead, or turn those off in
+System Settings → Keyboard → Keyboard Shortcuts → Keyboard.
 
 ### Dialogs and long jobs
 

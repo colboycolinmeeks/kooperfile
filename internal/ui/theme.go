@@ -90,13 +90,15 @@ func colourTheme(c func(int) tcell.Color) *Theme {
 	}
 	side := func(bg, border, cursorFg int) sideTheme {
 		return sideTheme{
-			Bg:           st(cWhite, bg),
-			Border:       st(border, bg),
-			Title:        st(border, bg),
-			Text:         st(cWhite, bg),
-			Cursor:       st(cursorFg, cLightGray),
-			Marked:       st(cYellow, bg),
-			MarkedCursor: st(cBlack, cLightGray),
+			Bg:     st(cWhite, bg),
+			Border: st(border, bg),
+			Title:  st(border, bg),
+			Text:   st(cWhite, bg),
+			Cursor: st(cursorFg, cLightGray),
+			// Selected items are green bars, light green on black under the
+			// cursor, so they stand out from the rest of the window.
+			Marked:       st(cWhite, cGreen),
+			MarkedCursor: st(cLightGreen, cBlack),
 			Error:        st(cYellow, bg),
 		}
 	}
@@ -134,7 +136,7 @@ func monoTheme() *Theme {
 		return sideTheme{
 			Bg: n, Border: border, Title: b, Text: n,
 			Cursor:       r,
-			Marked:       b.Underline(true),
+			Marked:       b.Background(tcell.ColorGray).Underline(true),
 			MarkedCursor: r.Bold(true).Underline(true),
 			Error:        b,
 		}

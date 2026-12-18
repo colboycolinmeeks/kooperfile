@@ -28,6 +28,8 @@
  │ Alt+F7, Ctrl+F ...... Search                                              │
  │ Alt+F9 / Ctrl+F9 .... Size of all folders / of the selected folders       │
  │ Ctrl+F3..Ctrl+F6 .... Sort by name, extension, date, size (again: reverse)│
+ │ Ctrl+O .............. Sort menu: N, E, D or S. Use it on a Mac, where     │
+ │                       macOS keeps Ctrl+F2..F8 for itself                  │
  ├───────────────────────────────────────────────────────────────────────────┤
  │                              >> Selecting <<                              │
  │                              ───────────────                              │
@@ -38,7 +40,8 @@
  │ Ctrl+A .............. Select all                                          │
  │ Alt++ / Alt+- ....... Select / unselect files with the same extension     │
  │ Ctrl+S .............. Show only the selected files                        │
- │ letters ............. Quick search; Up/Down next match, Esc closes it     │
+ │ letters ............. Quick search; Up/Down next match, Space selects,    │
+ │                       Esc closes it                                       │
  ├───────────────────────────────────────────────────────────────────────────┤
  │                              >> Clipboard <<                              │
  │                              ───────────────                              │

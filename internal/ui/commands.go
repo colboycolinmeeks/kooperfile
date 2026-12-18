@@ -170,6 +170,7 @@ func (a *App) buildCommands() {
 		s := s
 		a.addCmd(V, s.id, s.label, s.keys, func() { a.sortBy(s.m) }).check = func() bool { return a.cur().Sort == s.m }
 	}
+	a.addCmd(V, "sortmenu", "Sort by... (menu)", "Ctrl+O", func() { a.popupAt(-1, -1, a.sortItems()) })
 	a.addCmd(V, "sortrev", "&Reverse order", "", func() { p := a.cur(); p.Reverse = !p.Reverse; p.resort() }).check = func() bool { return a.cur().Reverse }
 	a.addCmd(V, "hidden", "Show &hidden items", "", a.toggleHidden).check = func() bool { return a.cfg.ShowHidden }
 	a.addCmd(V, "plain", "&Plain view - files", "Ctrl+B", a.togglePlain).check = func() bool { return a.cur().Plain }
@@ -239,9 +240,7 @@ func (a *App) buildMenus() {
 		{"&View", func() []mItem {
 			return append(a.items("toggleview", "view0", "view1", "view2", "-", "quickview", "tree"),
 				append([]mItem{
-					{text: "S&ort by", sub: func() []mItem {
-						return a.items("sortname", "sortext", "sortdate", "sortsize", "sortnone", "-", "sortrev")
-					}},
+					{text: "S&ort by", keys: a.cmds["sortmenu"].keys, sub: a.sortItems},
 					{text: "S&how", sub: func() []mItem { return a.items("hidden") }},
 				}, append(a.items("plain", "-", "dual", "full"),
 					append([]mItem{{text: "Color sc&hemes", sub: func() []mItem {
@@ -255,6 +254,11 @@ func (a *App) buildMenus() {
 		}},
 		{"&Help", func() []mItem { return a.items("help", "keys", "-", "whatsnew", "about") }},
 	}
+}
+
+// sortItems are the sort orders: View > Sort by, and Ctrl+O.
+func (a *App) sortItems() []mItem {
+	return a.items("sortname", "sortext", "sortdate", "sortsize", "sortnone", "-", "sortrev")
 }
 
 // favoritesMenu is the Favorites pull-down: the favorites themselves,

@@ -54,6 +54,9 @@ func (a *App) searching() bool {
 // TERM-COMPAT: a terminal cannot send Ctrl+H, Ctrl+I, Ctrl+M (they are
 // Backspace, Tab and Enter), Ctrl+digits or Shift+Ctrl+letters, so those
 // FreeCommander shortcuts are reached through the menus (Esc) instead.
+// TERM-COMPAT: macOS keeps Ctrl+F2..F8 for itself (moving the keyboard
+// focus) unless that is turned off in System Settings, so Ctrl+F3..F6 may
+// never arrive; Ctrl+O opens the same sort orders as a menu.
 func (a *App) handleKey(ev *tcell.EventKey) {
 	k := keyOf(ev)
 	if a.searching() && a.searchKey(ev, k) {
@@ -169,6 +172,8 @@ func (a *App) handleKey(ev *tcell.EventKey) {
 		a.do("checksums")
 	case k.k == tcell.KeyCtrlL:
 		a.scr.Sync()
+	case k.k == tcell.KeyCtrlO:
+		a.do("sortmenu")
 	case k.k == tcell.KeyCtrlQ:
 		a.do("quickview")
 	case k.k == tcell.KeyCtrlR:
@@ -322,6 +327,11 @@ func (a *App) searchKey(ev *tcell.EventKey, k key) bool {
 		a.findTime = time.Now()
 		a.findMatch(1)
 		return true
+	case k.k == tcell.KeyRune && k.r == ' ':
+		// Space always selects: type a few letters, then mark the file
+		// found. It ends the search rather than extending it.
+		a.finding = false
+		return false
 	case k.k == tcell.KeyRune && !k.alt && unicode.IsPrint(ev.Rune()):
 		a.quickFind(ev.Rune())
 		return true
