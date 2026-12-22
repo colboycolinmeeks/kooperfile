@@ -100,13 +100,14 @@ func (a *App) multiRename() {
 		return
 	}
 	a.mren = o
-	n, errs := a.applyRenames(plan)
+	renamed, errs := a.applyRenames(plan)
+	a.pushUndo(undoStep{what: fmt.Sprintf("multi rename of %d items", len(renamed)), rename: true, items: renamed})
 	a.reload()
 	if len(errs) > 0 {
 		a.errorBox("Multi rename", errs...)
 		return
 	}
-	a.flash(fmt.Sprintf("%d items renamed", n))
+	a.flash(fmt.Sprintf("%d items renamed", len(renamed)))
 }
 
 // renamePlan works out the new names and checks that they are valid and
@@ -132,9 +133,20 @@ func (a *App) renamePlan(paths []string, o renameOpts) ([]renameItem, error) {
 	}
 	var plan []renameItem
 	seen := map[string]string{}
-	from := map[string]bool{}
+	from := map[string][]string{}
 	for _, p := range paths {
-		from[strings.ToLower(p)] = true
+		k := strings.ToLower(p)
+		from[k] = append(from[k], p)
+	}
+	// makesWay: what has the new name now is itself being renamed (or is
+	// the same file, on a file system that ignores case).
+	makesWay := func(to, key string) bool {
+		for _, p := range from[key] {
+			if fsys.SameItem(p, to) {
+				return true
+			}
+		}
+		return false
 	}
 	for i, p := range paths {
 		base := filepath.Base(p)
@@ -174,7 +186,7 @@ func (a *App) renamePlan(paths []string, o renameOpts) ([]renameItem, error) {
 			return nil, fmt.Errorf("%s and %s would both become %s", filepath.Base(prev), base, full)
 		}
 		seen[key] = p
-		if to != p && fsys.Exists(to) && !from[key] && !strings.EqualFold(to, p) {
+		if to != p && fsys.Exists(to) && !makesWay(to, key) {
 			return nil, fmt.Errorf("%s already exists", full)
 		}
 		plan = append(plan, renameItem{from: p, to: to})
@@ -235,8 +247,8 @@ func applyCase(s string, mode int) string {
 }
 
 // applyRenames renames in two steps (to temporary names first) so that
-// swaps and chains such as a→b, b→c work.
-func (a *App) applyRenames(plan []renameItem) (int, []string) {
+// swaps and chains such as a→b, b→c work. It returns the pairs it renamed.
+func (a *App) applyRenames(plan []renameItem) ([][2]string, []string) {
 	var errs []string
 	type step struct{ from, tmp, to string }
 	var steps []step
@@ -251,16 +263,18 @@ func (a *App) applyRenames(plan []renameItem) (int, []string) {
 		}
 		steps = append(steps, step{it.from, tmp, it.to})
 	}
-	n := 0
+	var renamed [][2]string
 	for _, s := range steps {
 		if err := os.Rename(s.tmp, s.to); err != nil {
 			errs = append(errs, err.Error())
 			_ = os.Rename(s.tmp, s.from) // put it back
 			continue
 		}
-		a.notes.Move(s.from, s.to)
+		renamed = append(renamed, [2]string{s.from, s.to})
 		a.unmark(s.from)
-		n++
 	}
-	return n, errs
+	if err := a.notes.Move(renamed...); err != nil {
+		errs = append(errs, err.Error())
+	}
+	return renamed, errs
 }

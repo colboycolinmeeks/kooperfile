@@ -166,3 +166,22 @@ func TestWalkFiles(t *testing.T) {
 		t.Errorf("limit not kept: %d", len(es))
 	}
 }
+
+func TestCanceledSplitReplacesNothing(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "big")
+	_ = os.WriteFile(src, make([]byte, 1000), 0o644)
+	old := filepath.Join(dir, "big.001")
+	_ = os.WriteFile(old, []byte("old"), 0o644)
+	calls := 0
+	_, err := SplitFile(src, dir, 300, nil, func() bool { calls++; return calls > 2 })
+	if err != ErrCanceled {
+		t.Fatalf("err = %v", err)
+	}
+	if b, _ := os.ReadFile(old); string(b) != "old" {
+		t.Errorf("big.001 = %q", b)
+	}
+	if des, _ := os.ReadDir(dir); len(des) != 2 {
+		t.Errorf("%d entries left, want 2", len(des))
+	}
+}

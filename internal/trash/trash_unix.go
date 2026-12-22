@@ -1,6 +1,5 @@
 //go:build !windows && !darwin
 
-// Package trash moves files to the desktop's trash / recycle bin.
 package trash
 
 import (

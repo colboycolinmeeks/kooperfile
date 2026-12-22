@@ -159,7 +159,7 @@ func HashFile(path, method string, cancel func() bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	f, err := os.Open(path)
+	f, err := OpenRegular(path)
 	if err != nil {
 		return "", err
 	}
@@ -189,7 +189,7 @@ type ChecksumLine struct {
 // ReadChecksums parses an md5sum/sha*sum style file ("hash  name" or
 // "hash *name"; lines starting with ";" or "#" are comments).
 func ReadChecksums(path string) ([]ChecksumLine, error) {
-	f, err := os.Open(path)
+	f, err := OpenRegular(path)
 	if err != nil {
 		return nil, err
 	}
@@ -239,14 +239,27 @@ func ParseSize(s string) (int64, error) {
 	return int64(f * float64(mult)), nil
 }
 
-// SplitFile cuts src into parts of partSize bytes named name.001,
-// name.002, ... in dir, and writes name.split describing them for Combine.
-// It returns the part paths.
-func SplitFile(src, dir string, partSize int64, progress func(done int64), cancel func() bool) ([]string, error) {
+// SplitParts names the parts SplitFile makes of a file of size bytes:
+// name.001, name.002, ... in dir.
+func SplitParts(name string, size int64, dir string, partSize int64) []string {
+	n := max(1, int((size+partSize-1)/partSize))
+	digits := max(3, len(strconv.Itoa(n)))
+	parts := make([]string, n)
+	for i := range parts {
+		parts[i] = filepath.Join(dir, fmt.Sprintf("%s.%0*d", name, digits, i+1))
+	}
+	return parts
+}
+
+// SplitFile cuts src into the parts named by SplitParts, and writes
+// name.split describing them for Combine. It returns the part paths. The
+// parts get their names only when all are written, so a split that fails
+// or is canceled leaves nothing behind and replaces nothing.
+func SplitFile(src, dir string, partSize int64, progress func(done int64), cancel func() bool) (parts []string, err error) {
 	if partSize < 1 {
 		return nil, errors.New("part size must be at least one byte")
 	}
-	in, err := os.Open(src)
+	in, err := OpenRegular(src)
 	if err != nil {
 		return nil, err
 	}
@@ -256,62 +269,40 @@ func SplitFile(src, dir string, partSize int64, progress func(done int64), cance
 		return nil, err
 	}
 	base := filepath.Base(src)
-	n := int((fi.Size() + partSize - 1) / partSize)
-	if n == 0 {
-		n = 1
-	}
-	digits := max(3, len(strconv.Itoa(n)))
-	h := sha256.New()
-	var parts []string
-	var done int64
-	buf := make([]byte, 256*1024)
-	for i := 1; i <= n; i++ {
-		p := filepath.Join(dir, fmt.Sprintf("%s.%0*d", base, digits, i))
-		out, err := os.Create(p)
+	names := SplitParts(base, fi.Size(), dir, partSize)
+	const partial = ".kf-partial"
+	var tmps []string
+	defer func() {
 		if err != nil {
-			return parts, err
+			for _, t := range tmps {
+				os.Remove(t)
+			}
 		}
-		parts = append(parts, p)
-		left := partSize
-		for left > 0 {
-			if cancel != nil && cancel() {
-				out.Close()
-				return parts, ErrCanceled
-			}
-			k := int64(len(buf))
-			if left < k {
-				k = left
-			}
-			r, rerr := in.Read(buf[:k])
-			if r > 0 {
-				if _, err := out.Write(buf[:r]); err != nil {
-					out.Close()
-					return parts, err
-				}
-				h.Write(buf[:r])
-				done += int64(r)
-				left -= int64(r)
-				if progress != nil {
-					progress(done)
-				}
-			}
-			if rerr == io.EOF {
-				break
-			}
-			if rerr != nil {
-				out.Close()
-				return parts, rerr
-			}
+	}()
+	h := sha256.New()
+	pw := &progressWriter{w: h, progress: progress, cancel: cancel}
+	buf := make([]byte, 256*1024)
+	for _, p := range names {
+		out, err := os.Create(p + partial)
+		if err != nil {
+			return nil, err
+		}
+		tmps = append(tmps, p+partial)
+		if _, err := io.CopyBuffer(io.MultiWriter(out, pw), io.LimitReader(in, partSize), buf); err != nil {
+			out.Close()
+			return nil, err
 		}
 		if err := out.Close(); err != nil {
-			return parts, err
+			return nil, err
 		}
 	}
-	ctl := fmt.Sprintf("filename=%s\nsize=%d\nparts=%d\nsha256=%s\n", base, fi.Size(), n, hex.EncodeToString(h.Sum(nil)))
-	if err := os.WriteFile(filepath.Join(dir, base+".split"), []byte(ctl), 0o644); err != nil {
-		return parts, err
+	for _, p := range names {
+		if err := os.Rename(p+partial, p); err != nil {
+			return nil, err
+		}
 	}
-	return parts, nil
+	ctl := fmt.Sprintf("filename=%s\nsize=%d\nparts=%d\nsha256=%s\n", base, fi.Size(), len(names), hex.EncodeToString(h.Sum(nil)))
+	return names, os.WriteFile(filepath.Join(dir, base+".split"), []byte(ctl), 0o644)
 }
 
 // SplitInfo describes a set of part files found by FindParts.
@@ -329,6 +320,9 @@ func FindParts(path string) (SplitInfo, error) {
 	base := filepath.Base(path)
 	info := SplitInfo{Size: -1}
 	if strings.EqualFold(Ext(base), "split") {
+		if err := CheckRegular(path); err != nil {
+			return info, err
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return info, err
@@ -410,7 +404,7 @@ func CombineFiles(info SplitInfo, dst string, progress func(done int64), cancel 
 		return err
 	}
 	for _, p := range info.Parts {
-		in, err := os.Open(p)
+		in, err := OpenRegular(p)
 		if err != nil {
 			return fail(err)
 		}

@@ -497,6 +497,11 @@ func TestPackAndBrowse(t *testing.T) {
 	exists(t, zip, true)
 	h.key(tcell.KeyTab, 0, 0)
 	h.key(tcell.KeyEnter, 0, 0) // Enter on an archive opens it
+	h.want("02 files")
+	h.want("CHANGES .TXT")
+	h.want("1,217  04:10")
+	h.key(tcell.KeyBackspace2, 0, 0) // back out, with the cursor on it
+	h.key(tcell.KeyF3, 0, 0)         // F3 lists all its files
 	h.want("2 files")
 	h.want("CHANGES.TXT")
 	h.key(tcell.KeyEscape, 0, 0)
@@ -554,7 +559,7 @@ func TestSearchAndGoTo(t *testing.T) {
 
 func TestCompareFoldersSelectsDifferences(t *testing.T) {
 	left, right := fixture(t)
-	if err := fsys.Copy(filepath.Join(left, "STS.EXE"), filepath.Join(right, "STS.EXE")); err != nil {
+	if err := fsys.Copy(filepath.Join(left, "STS.EXE"), filepath.Join(right, "STS.EXE"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(right, "NEW.TXT"), nil, 0o644); err != nil {

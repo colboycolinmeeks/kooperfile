@@ -101,7 +101,7 @@ func (a *App) drawSide(s int) {
 		if p.Total > 0 {
 			msg = "no files match the filter"
 		}
-		a.centre(fx0+1, fx1-1, 3+rows/2, msg, t.Border)
+		a.centre(fx0+1, fx1-1, 3+rows/2, msg, t.Title)
 	}
 
 	// Footer: quick search, filter or sort order.

@@ -40,6 +40,7 @@ type xferResult struct {
 	errs   []string
 	moved  [][2]string // comment store updates
 	doneOK map[string]bool
+	undo   undoStep
 }
 
 // copyDialog is F5 (copy) and F6 (move): FreeCommander's dialog with the
@@ -56,7 +57,7 @@ func (a *App) copyDialog(move bool) {
 	}
 	target := a.other().Dir
 	if a.single || a.other().Dir == a.cur().Dir {
-		target = a.cur().Dir
+		target = a.cur().realDir()
 	}
 	targetField := fText("", &target)
 	if len(srcs) == 1 && target == a.cur().Dir {
@@ -82,7 +83,7 @@ func (a *App) copyDialog(move bool) {
 	}
 	what := filepath.Base(srcs[0])
 	if len(srcs) > 1 {
-		f, d := countKinds(srcs)
+		f, d := a.kinds(srcs)
 		what = fmt.Sprintf("%d files and %d folders", f, d)
 	}
 	ok := a.form(verb, []field{
@@ -119,9 +120,25 @@ func (a *App) quickTransfer(move bool) {
 	}
 	dest := a.other().Dir
 	if a.single {
-		dest = a.cur().Dir
+		dest = a.cur().realDir()
 	}
 	a.transfer(xfer{move: move, srcs: srcs, mode: mode}, dest)
+}
+
+// kinds is countKinds for the selection, which may be in an archive.
+func (a *App) kinds(paths []string) (files, dirs int) {
+	v := a.cur().arc
+	if v == nil {
+		return countKinds(paths)
+	}
+	for _, p := range paths {
+		if n := v.node(p); n != nil && n.IsDir {
+			dirs++
+		} else {
+			files++
+		}
+	}
+	return
 }
 
 func countKinds(paths []string) (files, dirs int) {
@@ -137,6 +154,9 @@ func countKinds(paths []string) (files, dirs int) {
 
 // transfer resolves the typed target and runs the job in the background.
 func (a *App) transfer(x xfer, target string) {
+	if a.arcTransfer(x, target) {
+		return
+	}
 	trailing := strings.HasSuffix(target, "/") || strings.HasSuffix(target, `\`)
 	dest := a.absFrom(strings.TrimSpace(target))
 	fi, err := os.Stat(dest)
@@ -151,7 +171,7 @@ func (a *App) transfer(x xfer, target string) {
 		}
 		x.dest, x.rename = dest, true
 	default:
-		if !a.yes("The folder "+dest+" does not exist. Create it? [Y]/n", "") {
+		if !a.yes("The folder "+clipLeft(dest, a.lay.w-42)+" does not exist. Create it?", "") {
 			return
 		}
 		if err := os.MkdirAll(dest, 0o755); err != nil {
@@ -173,7 +193,7 @@ func (a *App) runTransfer(x xfer) xferResult {
 	err := a.runTask(verb, func(t *task) error {
 		var total, files int64
 		for _, s := range x.srcs {
-			n, b := a.measure(s, x.filter)
+			n, b := a.measure(s, x.filter, t.Canceled)
 			files += int64(n)
 			total += b
 		}
@@ -193,7 +213,7 @@ func (a *App) runTransfer(x xfer) xferResult {
 				}
 				dst = fsys.UniqueName(dst)
 			}
-			if fsys.Inside(dst, s) {
+			if fsys.IntoItself(s, dst) {
 				res.errs = append(res.errs, fmt.Sprintf("cannot %s %s into itself", strings.ToLower(verb[:4]), filepath.Base(s)))
 				continue
 			}
@@ -208,8 +228,15 @@ func (a *App) runTransfer(x xfer) xferResult {
 		}
 		return nil
 	})
-	for _, m := range res.moved {
-		a.notes.Move(m[0], m[1])
+	if nerr := a.notes.Move(res.moved...); nerr != nil {
+		res.errs = append(res.errs, nerr.Error())
+	}
+	if x.move {
+		res.undo.what = "move of " + filepath.Base(x.srcs[0])
+		if len(x.srcs) > 1 {
+			res.undo.what = fmt.Sprintf("move of %d items", len(x.srcs))
+		}
+		a.pushUndo(res.undo)
 	}
 	for s := range res.doneOK {
 		a.unmark(s)
@@ -217,11 +244,7 @@ func (a *App) runTransfer(x xfer) xferResult {
 	a.reload()
 	switch {
 	case len(res.errs) > 0:
-		errs := res.errs
-		if len(errs) > 4 {
-			errs = append(errs[:4], fmt.Sprintf("...and %d more", len(errs)-4))
-		}
-		a.errorBox(verb, errs...)
+		a.errorBox(verb, res.errs...)
 	case errors.Is(err, fsys.ErrCanceled):
 		a.flash(fmt.Sprintf("Canceled after %d files", res.files))
 	default:
@@ -240,8 +263,11 @@ func (a *App) unmark(path string) {
 }
 
 // measure counts the files and bytes a job will touch.
-func (a *App) measure(path string, filter fsys.Pattern) (files int, bytes int64) {
+func (a *App) measure(path string, filter fsys.Pattern, cancel func() bool) (files int, bytes int64) {
 	_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
+		if cancel != nil && cancel() {
+			return filepath.SkipAll
+		}
 		if err != nil || d.IsDir() {
 			return nil
 		}
@@ -270,6 +296,12 @@ func (w *xferWorker) progress(base int64) func(int64) {
 	return func(n int64) { w.t.Progress(base+n, w.total) }
 }
 
+// movedTo records a finished move, for the comments and for undo.
+func (w *xferWorker) movedTo(src, dst string) {
+	w.res.moved = append(w.res.moved, [2]string{src, dst})
+	w.res.undo.items = append(w.res.undo.items, [2]string{src, dst})
+}
+
 // item copies or moves one file or folder tree.
 func (w *xferWorker) item(src, dst string) error {
 	if w.t.Canceled() {
@@ -282,10 +314,10 @@ func (w *xferWorker) item(src, dst string) error {
 	// A plain rename is the quickest move when nothing is filtered out.
 	if w.x.move && w.x.filter.Empty() && !fsys.Exists(dst) {
 		if err := os.Rename(src, dst); err == nil {
-			n, b := w.a.measure(dst, w.x.filter)
+			n, b := w.a.measure(dst, w.x.filter, nil)
 			w.res.files += n
 			w.t.Progress(w.done.Add(b), w.total)
-			w.res.moved = append(w.res.moved, [2]string{src, dst})
+			w.movedTo(src, dst)
 			return nil
 		}
 	}
@@ -293,8 +325,19 @@ func (w *xferWorker) item(src, dst string) error {
 		if dfi, err := os.Stat(dst); err == nil && !dfi.IsDir() {
 			return fmt.Errorf("%s: a file of that name is in the way", dst)
 		}
+		created := !fsys.Exists(dst)
+		// Merging: a folder further down may be a link back to the source.
+		if !created && fsys.IntoItself(src, dst) {
+			return fmt.Errorf("%s: source and target are the same folder", dst)
+		}
 		if err := os.MkdirAll(dst, fi.Mode().Perm()|0o700); err != nil {
 			return err
+		}
+		if created {
+			fsys.CopyXattrs(src, dst)
+		}
+		if w.x.move {
+			w.res.undo.dirs = append(w.res.undo.dirs, movedDir{src, dst, fi.Mode(), fi.ModTime(), created})
 		}
 		des, err := os.ReadDir(src)
 		if err != nil {
@@ -314,8 +357,9 @@ func (w *xferWorker) item(src, dst string) error {
 		_ = os.Chtimes(dst, fi.ModTime(), fi.ModTime())
 		if w.x.move && firstErr == nil {
 			// Only an emptied folder goes; filtered-out files keep it.
-			_ = os.Remove(src)
-			w.res.moved = append(w.res.moved, [2]string{src, dst})
+			if os.Remove(src) == nil {
+				w.res.moved = append(w.res.moved, [2]string{src, dst})
+			}
 		}
 		return firstErr
 	}
@@ -327,16 +371,26 @@ func (w *xferWorker) item(src, dst string) error {
 		return err
 	}
 	w.t.Status(src)
+	replaces := fsys.Exists(dst)
+	defer func() {
+		if replaces && w.x.move && !fsys.Exists(src) {
+			w.res.undo.replaced++
+		}
+	}()
 	base := w.done.Load()
 	if w.x.move {
 		if err := os.Rename(src, dst); err == nil {
 			w.done.Add(fi.Size())
 			w.res.files++
-			w.res.moved = append(w.res.moved, [2]string{src, dst})
+			w.movedTo(src, dst)
 			return nil
 		}
 	}
-	if err := fsys.CopyFile(src, dst, w.progress(base), w.t.Canceled); err != nil {
+	cp := fsys.CopyFile
+	if w.x.move {
+		cp = fsys.CopyFileSync // the source is deleted next
+	}
+	if err := cp(src, dst, w.progress(base), w.t.Canceled); err != nil {
 		return err
 	}
 	w.done.Add(fi.Size())
@@ -345,7 +399,7 @@ func (w *xferWorker) item(src, dst string) error {
 		if err := os.Remove(src); err != nil {
 			return err
 		}
-		w.res.moved = append(w.res.moved, [2]string{src, dst})
+		w.movedTo(src, dst)
 	}
 	return nil
 }
@@ -382,7 +436,7 @@ func (w *xferWorker) resolve(src, dst string, fi os.FileInfo) (string, bool, err
 				fmt.Sprintf("Overwrite %s (%s, %s) with %s (%s, %s)?", clip(dst, 40), human(dfi.Size()),
 					fmtDate(dfi.ModTime(), w.a.cfg.DateFormat)+" "+dfi.ModTime().Format("15:04"),
 					"the source", human(fi.Size()), fmtDate(fi.ModTime(), w.a.cfg.DateFormat)+" "+fi.ModTime().Format("15:04")),
-				"[Y]es  [A]ll  [O]lder all  [N]o  [S]kip all  [R]ename  Esc = cancel", "yaonsr", 'y')
+				"[Y]es  [A]ll  [O]lder all  [N]o  [S]kip all  [R]ename  Enter = no, Esc = stop", "", "yaonsr", 'n')
 		})
 		switch r {
 		case 'y':

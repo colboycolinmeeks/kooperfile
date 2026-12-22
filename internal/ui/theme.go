@@ -88,32 +88,36 @@ func colourTheme(c func(int) tcell.Color) *Theme {
 	st := func(fg, bg int) tcell.Style {
 		return tcell.StyleDefault.Foreground(c(fg)).Background(c(bg))
 	}
-	side := func(bg, border, cursorFg int) sideTheme {
+	// Text needs a contrast of 4.5 to 1 with its background to be easy to
+	// read (WCAG AA), which TestContrast checks. White on cyan or green and
+	// light red on red, as DOS programs had them, fall short; so such text
+	// is black, blue or white here. Frames keep the original colours.
+	side := func(bg, border, title, cursorFg int) sideTheme {
 		return sideTheme{
 			Bg:     st(cWhite, bg),
 			Border: st(border, bg),
-			Title:  st(border, bg),
+			Title:  st(title, bg),
 			Text:   st(cWhite, bg),
 			Cursor: st(cursorFg, cLightGray),
 			// Selected items are green bars, light green on black under the
 			// cursor, so they stand out from the rest of the window.
-			Marked:       st(cWhite, cGreen),
+			Marked:       st(cBlack, cGreen),
 			MarkedCursor: st(cLightGreen, cBlack),
 			Error:        st(cYellow, bg),
 		}
 	}
 	return &Theme{
 		Screen:    st(cLightGray, cBlack),
-		Side:      [2]sideTheme{side(cBlue, cLightCyan, cBlue), side(cRed, cLightRed, cRed)},
-		StatusKey: st(cWhite, cCyan),
-		StatusApp: st(cLightCyan, cCyan),
-		StatusClk: st(cWhite, cCyan),
-		FKeyNum:   st(cDarkGray, cLightGray),
+		Side:      [2]sideTheme{side(cBlue, cLightCyan, cLightCyan, cBlue), side(cRed, cLightRed, cWhite, cBlack)},
+		StatusKey: st(cBlack, cCyan),
+		StatusApp: st(cBlue, cCyan),
+		StatusClk: st(cBlack, cCyan),
+		FKeyNum:   st(cBlack, cLightGray),
 		FKeyLabel: st(cLightGray, cBlack),
 		Menu:      st(cBlack, cCyan),
 		MenuBor:   st(cWhite, cCyan),
-		MenuTitle: st(cYellow, cCyan),
-		MenuHot:   st(cWhite, cCyan),
+		MenuTitle: st(cYellow, cBlack),
+		MenuHot:   st(cBlue, cCyan),
 		MenuSel:   st(cLightCyan, cBlack),
 		MenuSelHt: st(cYellow, cBlack),
 		MenuOff:   st(cDarkGray, cCyan),

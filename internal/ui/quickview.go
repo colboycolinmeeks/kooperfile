@@ -5,20 +5,49 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
+
+	"github.com/gdamore/tcell/v2"
 
 	"github.com/colboycolinmeeks/kooperfile/internal/archive"
 	"github.com/colboycolinmeeks/kooperfile/internal/fsys"
 )
 
+// previewKey is what a preview depends on.
+type previewKey struct {
+	path       string
+	mod        time.Time
+	size       int64
+	w, rows    int
+	showHidden bool
+	arc, raw   string // the archive and member name of a file in an archive
+}
+
+// preview is one preview, made on a goroutine of its own so that a slow
+// disk or a large archive never holds up the screen.
+type preview struct {
+	key    previewKey
+	lines  []string      // set before done is closed
+	done   chan struct{} // closed when lines is ready
+	cancel atomic.Bool
+}
+
 // quickViewCache keeps the preview of the last file, so that the file is
 // not read again on every redraw.
-type quickViewCache struct {
-	path  string
-	mod   time.Time
-	size  int64
-	lines []string
+type quickViewCache struct{ cur *preview }
+
+// drop forgets the preview and stops the work on it.
+func (c *quickViewCache) drop() {
+	if c.cur != nil {
+		c.cur.cancel.Store(true)
+		c.cur = nil
+	}
 }
+
+// previewWait is how long a new preview may hold up the screen: most are
+// ready by then, without "reading..." flickering up.
+const previewWait = 30 * time.Millisecond
 
 // drawQuickView fills file window s with a preview of the item under the
 // cursor on the other (hooked) side: FreeCommander's Quick view (Ctrl+Q).
@@ -29,7 +58,7 @@ func (a *App) drawQuickView(s, fx0, fx1 int) {
 	path, e, ok := a.target()
 	foot := " quick view "
 	if !ok {
-		a.centre(fx0+1, fx1-1, 3+a.listRows()/2, "nothing to show", t.Border)
+		a.centre(fx0+1, fx1-1, 3+a.listRows()/2, "nothing to show", t.Title)
 		a.centre(fx0+1, fx1-1, h-5, foot, t.Title)
 		return
 	}
@@ -41,21 +70,50 @@ func (a *App) drawQuickView(s, fx0, fx1 int) {
 	a.text(fx0+2, h-4, iw-2, padLeft("", 0)+clip(fmt.Sprintf("%s  %s", human(e.Size), e.ModTime.Format("2006-01-02 15:04")), iw-2), t.Text)
 }
 
-// previewLines returns what the quick view shows for path.
+// previewLines returns what the quick view shows for path: the preview, or
+// a note while it is being made. The screen is redrawn when it is ready.
 func (a *App) previewLines(path string, e fsys.Entry, w int) []string {
-	c := &a.qv
-	if c.path == path && c.mod.Equal(e.ModTime) && c.size == e.Size && c.lines != nil {
-		return c.lines
+	k := previewKey{path: path, mod: e.ModTime, size: e.Size, w: w, rows: a.listRows(), showHidden: a.cfg.ShowHidden}
+	if v := a.cur().arc; v != nil {
+		n := v.node(path)
+		if n == nil || n.IsDir {
+			if n == nil {
+				return nil
+			}
+			files, bytes := n.Sum()
+			return []string{fmt.Sprintf("%d files, %s", files, human(bytes))}
+		}
+		k.arc, k.raw = v.path, n.Raw[len(n.Raw)-1]
 	}
-	c.path, c.mod, c.size = path, e.ModTime, e.Size
-	c.lines = a.buildPreview(path, e, w)
-	return c.lines
+	if a.qv.cur == nil || a.qv.cur.key != k {
+		a.qv.drop()
+		p := &preview{key: k, done: make(chan struct{})}
+		a.qv.cur = p
+		go func() {
+			p.lines = buildPreview(k, e, p.cancel.Load)
+			close(p.done)
+			if !p.cancel.Load() {
+				_ = a.scr.PostEvent(tcell.NewEventInterrupt(nil))
+			}
+		}()
+		select {
+		case <-p.done:
+		case <-time.After(previewWait):
+		}
+	}
+	select {
+	case <-a.qv.cur.done:
+		return a.qv.cur.lines
+	default:
+		return []string{"reading..."}
+	}
 }
 
-func (a *App) buildPreview(path string, e fsys.Entry, w int) []string {
-	rows := a.listRows()
+// buildPreview makes a preview. It runs outside the UI goroutine.
+func buildPreview(k previewKey, e fsys.Entry, cancel func() bool) []string {
+	path, w, rows := k.path, k.w, k.rows
 	if e.IsDir {
-		l, err := fsys.ReadDir(path, a.cfg.ShowHidden)
+		l, err := fsys.ReadDir(path, k.showHidden)
 		if err != nil {
 			return []string{err.Error()}
 		}
@@ -73,12 +131,16 @@ func (a *App) buildPreview(path string, e fsys.Entry, w int) []string {
 		}
 		return out
 	}
-	if archive.Detect(path).IsArchive() {
-		items, err := archive.List(path)
-		if err != nil {
+	if k.arc == "" && archive.Detect(path).IsArchive() {
+		// A compressed tar is only read as far as the panel can show.
+		items, more, err := archive.ListSome(path, rows, cancel)
+		if err != nil && len(items) == 0 {
 			return []string{err.Error()}
 		}
 		out := []string{fmt.Sprintf("Archive: %d entries", len(items)), ""}
+		if more {
+			out[0] = "Archive, the first entries"
+		}
 		for _, it := range items {
 			if len(out) >= rows {
 				break
@@ -87,12 +149,18 @@ func (a *App) buildPreview(path string, e fsys.Entry, w int) []string {
 		}
 		return out
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return []string{err.Error()}
+	const most = 64 << 10
+	var data []byte
+	var err error
+	if k.arc != "" {
+		data, err = archive.ReadMember(k.arc, k.raw, most, cancel)
+	} else {
+		var f *os.File
+		if f, err = fsys.OpenRegular(path); err == nil {
+			defer f.Close()
+			data, err = io.ReadAll(io.LimitReader(f, most))
+		}
 	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, 64<<10))
 	if err != nil {
 		return []string{err.Error()}
 	}

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 
+	"github.com/colboycolinmeeks/kooperfile/internal/archive"
 	"github.com/colboycolinmeeks/kooperfile/internal/config"
 	"github.com/colboycolinmeeks/kooperfile/internal/fsys"
 )
@@ -90,12 +92,19 @@ func (a *App) gotoFolder() {
 		return
 	}
 	a.remember("goto", dir)
+	if p.arc != nil && !filepath.IsAbs(dir) && !strings.HasPrefix(dir, "~") {
+		dir = filepath.Join(p.Dir, dir) // within the archive
+	}
 	a.goPath(a.absFrom(dir))
 }
 
 // goPath shows path in the active panel: a folder is opened, a file's
 // folder is opened with the cursor on it.
 func (a *App) goPath(path string) {
+	if _, inner, ok := archive.ArchivePath(path); ok && inner != "" {
+		a.chdir(a.hook, path)
+		return
+	}
 	fi, err := os.Stat(path)
 	if err != nil {
 		a.errorBox("Go to", err.Error())
@@ -129,7 +138,10 @@ func (a *App) goUp() {
 	if parent == p.Dir {
 		return
 	}
-	a.chdir(a.hook, parent)
+	arc := p.arc
+	if a.chdir(a.hook, parent) && arc != nil && p.arc == nil {
+		a.focusOn(filepath.Base(arc.path))
+	}
 }
 
 func (a *App) goRoot() {
@@ -223,7 +235,7 @@ func (a *App) histMove(d int) {
 func (a *App) histGo(i int) {
 	p := a.cur()
 	if err := p.load(p.hist[i], a.cfg.ShowHidden); err != nil {
-		a.errorBox("History", err.Error())
+		a.arcError("History", err)
 		p.hist = append(p.hist[:i], p.hist[i+1:]...)
 		p.hpos = clampInt(p.hpos, 0, len(p.hist)-1)
 		return
@@ -375,17 +387,26 @@ func (a *App) sizeOf(dirs []string) {
 	if len(dirs) == 0 {
 		return
 	}
+	if p := a.cur(); p.arc != nil { // known from the start
+		if len(dirs) == 1 {
+			a.flash(filepath.Base(dirs[0]) + ": " + human(p.sizes[filepath.Base(dirs[0])]))
+		}
+		return
+	}
 	sizes := map[string]int64{}
 	var total int64
 	var files int
-	a.runTask("Size of folders", func(t *task) error {
+	err := a.runTask("Size of folders", func(t *task) error {
 		for i, d := range dirs {
 			if t.Canceled() {
 				return fsys.ErrCanceled
 			}
 			t.Status(d)
 			t.Progress(int64(i), int64(len(dirs)))
-			n, b := fsys.TreeSize(d)
+			n, b := fsys.TreeSize(d, t.Canceled)
+			if t.Canceled() {
+				return fsys.ErrCanceled // a part of the size is no use
+			}
 			sizes[d] = b
 			files += n
 			total += b
@@ -399,7 +420,9 @@ func (a *App) sizeOf(dirs []string) {
 			}
 		}
 	}
-	if len(dirs) == 1 {
+	if errors.Is(err, fsys.ErrCanceled) {
+		a.flash("Canceled")
+	} else if len(dirs) == 1 {
 		a.flash(fmt.Sprintf("%s: %s in %d files", filepath.Base(dirs[0]), human(total), files))
 	} else {
 		a.flash(fmt.Sprintf("%d folders: %s in %d files", len(sizes), human(total), files))
@@ -412,7 +435,7 @@ func (a *App) sizeOf(dirs []string) {
 // active folder.
 func (a *App) makeFileList() {
 	p := a.cur()
-	target := filepath.Join(a.other().Dir, "filelist.txt")
+	target := filepath.Join(a.other().realDir(), "filelist.txt")
 	sub, full, details := false, false, true
 	if !a.form("Make folder/file list", []field{
 		fText("Write the list to:", &target),
@@ -423,6 +446,9 @@ func (a *App) makeFileList() {
 		return
 	}
 	dst := a.absFrom(target)
+	if !a.replaceOK(dst) {
+		return
+	}
 	f, err := os.Create(dst)
 	if err != nil {
 		a.errorBox("File list", err.Error())
@@ -496,7 +522,11 @@ func (a *App) favoritesPopup() { a.popupAt(-1, -1, a.favoritesMenu()) }
 // openFavorite opens a favorite folder; a favorite that names both panels
 // sets both.
 func (a *App) openFavorite(f config.Favorite) {
-	a.goPath(f.Path)
+	if _, _, ok := archive.ArchivePath(f.Path); ok {
+		a.chdir(a.hook, f.Path)
+	} else {
+		a.goPath(f.Path)
+	}
 	if f.Other != "" {
 		a.single = false
 		a.chdir(1-a.hook, f.Other)
@@ -530,7 +560,7 @@ func (a *App) addFavoriteSelected() {
 }
 
 func (a *App) saveFavorites() {
-	if err := a.cfg.Save(); err != nil {
+	if err := a.saveConfig(); err != nil {
 		a.errorBox("Favorites", err.Error())
 		return
 	}
@@ -631,6 +661,7 @@ func (a *App) toggleDual() { a.single = !a.single }
 // toggleQuickView is Ctrl+Q: the other side shows the file under the
 // cursor.
 func (a *App) toggleQuickView() {
+	a.qv.drop()
 	a.quickView = !a.quickView
 	if a.quickView {
 		a.single = false
@@ -666,6 +697,7 @@ func (a *App) resetView() {
 // A terminal's size belongs to the terminal, so Kooper File toggles
 // between the classic 80x25 page and filling the whole terminal.
 func (a *App) toggleDisplay() {
+	a.opt.Display = "" // the user's choice replaces --classic or --full
 	if a.cfg.Display == config.DisplayClassic {
 		a.cfg.Display = config.DisplayFull
 	} else {

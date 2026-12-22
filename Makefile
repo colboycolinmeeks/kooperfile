@@ -26,10 +26,11 @@ LDFLAGS    := -s -w $(STAMP)
 PLATFORMS  := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64 freebsd/amd64
 
 STATICCHECK_VERSION := v0.8.2
+GOVULNCHECK_VERSION := v1.11.0
 
 .DEFAULT_GOAL := help
 .PHONY: help version build release run run-mono run-full install uninstall deploy dist \
-        test test-race test-ui snapshots cover vet fmt fmt-check lint tidy check \
+        test test-race test-ui snapshots cover vet fmt fmt-check lint vuln tidy check \
         dos-compat clean
 
 help: ## Show this help
@@ -108,6 +109,9 @@ fmt-check: ## Fail if any Go file is not formatted
 
 lint: ## Run staticcheck (fetched on demand, pinned version)
 	go run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) $(PKGS)
+
+vuln: ## Check for known vulnerabilities (fetched on demand, pinned version)
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) $(PKGS)
 
 tidy: ## Tidy go.mod / go.sum
 	go mod tidy

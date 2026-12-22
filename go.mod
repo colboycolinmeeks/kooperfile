@@ -2,6 +2,8 @@ module github.com/colboycolinmeeks/kooperfile
 
 go 1.24.0
 
+toolchain go1.27.5
+
 require (
 	github.com/gdamore/tcell/v2 v2.13.10
 	github.com/rivo/uniseg v0.4.7

@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,7 +120,7 @@ func (a *App) packDialog() {
 	if len(sel) > 1 {
 		base = filepath.Base(a.cur().Dir)
 	}
-	dir := a.other().Dir
+	dir := a.other().realDir()
 	if a.single {
 		dir = a.cur().Dir
 	}
@@ -155,18 +157,14 @@ func (a *App) packDialog() {
 	}
 	jobs := map[string][]string{}
 	if each {
-		for _, s := range sel {
-			name := strings.TrimSuffix(filepath.Base(s), filepath.Ext(s))
-			if fi, err := os.Stat(s); err == nil && fi.IsDir() {
-				name = filepath.Base(s)
-			}
-			jobs[filepath.Join(filepath.Dir(dst), name+"."+f.ext)] = []string{s}
+		for i, d := range packNames(filepath.Dir(dst), sel, f.ext) {
+			jobs[d] = []string{sel[i]}
 		}
 	} else {
 		jobs[dst] = sel
 	}
 	for d := range jobs {
-		if fsys.Exists(d) && !a.yes(filepath.Base(d)+" exists. Replace it? [Y]/n", d) {
+		if !a.replaceOK(d) {
 			delete(jobs, d)
 		}
 	}
@@ -176,6 +174,13 @@ func (a *App) packDialog() {
 	srcBase := a.cur().Dir
 	var errs []string
 	packed := map[string]bool{}
+	var kept []string // originals "Move to archive" must not delete, and why
+	keep := func(p, why string) {
+		if moveIn {
+			kept = append(kept, filepath.Base(p)+" was not deleted: "+why)
+		}
+		delete(packed, p)
+	}
 	if f.arc != nil {
 		for d, paths := range jobs {
 			_ = os.Remove(d)
@@ -185,46 +190,154 @@ func (a *App) packDialog() {
 			}
 			for _, p := range paths {
 				packed[p] = true
+				if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() && !storesFolders(f.arc.Create) {
+					keep(p, "check that the archive holds all of it")
+				}
 			}
 		}
 	} else {
-		total := 0
-		a.runTask("Packing", func(t *task) error {
+		total, made := 0, 0
+		var bytes, size int64
+		err := a.runTask("Packing", func(t *task) error {
 			for d, paths := range jobs {
 				if t.Canceled() {
 					return fsys.ErrCanceled
 				}
 				t.Status(d)
-				srcs, err := archive.Collect(srcBase, paths)
+				srcs, skipped, err := archive.Collect(srcBase, paths, t.Canceled)
+				if errors.Is(err, fsys.ErrCanceled) {
+					return err
+				}
 				if err != nil {
 					errs = append(errs, err.Error())
 					continue
 				}
-				n, err := archive.Create(d, f.kind, srcs)
+				for _, s := range srcs {
+					if fi, err := os.Lstat(s.Path); err == nil && fi.Mode().IsRegular() {
+						size += fi.Size()
+					}
+				}
+				base := bytes
+				n, err := archive.Create(d, f.kind, srcs, archive.Monitor{Cancel: t.Canceled, Progress: func(done int64) {
+					bytes = base + done
+					t.Progress(bytes, size)
+				}})
+				if errors.Is(err, fsys.ErrCanceled) {
+					return err
+				}
 				if err != nil {
 					errs = append(errs, err.Error())
 					continue
 				}
 				total += n
+				made++
 				for _, p := range paths {
 					packed[p] = true
+					for _, s := range skipped {
+						if fsys.Inside(s, p) {
+							keep(p, filepath.Base(s)+" cannot be stored in an archive")
+							break
+						}
+					}
 				}
 			}
 			return nil
 		})
-		a.flash(fmt.Sprintf("%d files packed into %d archive(s)", total, len(jobs)))
+		a.flash(fmt.Sprintf("%d files packed into %d archive(s)", total, made))
+		if errors.Is(err, fsys.ErrCanceled) {
+			moveIn = false
+			a.flash(fmt.Sprintf("Canceled: %d archive(s) made, nothing deleted", made))
+		}
 	}
 	if moveIn && len(errs) == 0 {
+		var gone []string
 		for p := range packed {
-			if err := fsys.Remove(p); err != nil {
-				errs = append(errs, err.Error())
+			if d := jobInside(jobs, p); d != "" {
+				keep(p, "the archive is inside it")
+				continue
 			}
+			gone = append(gone, p)
+		}
+		err := a.runTask("Deleting the originals", func(t *task) error {
+			for i, p := range gone {
+				if !t.step(len(gone))(i, p) {
+					return fsys.ErrCanceled
+				}
+				if err := fsys.Remove(p, t.Canceled); errors.Is(err, fsys.ErrCanceled) {
+					return err
+				} else if err != nil {
+					errs = append(errs, err.Error())
+				}
+			}
+			return nil
+		})
+		if errors.Is(err, fsys.ErrCanceled) {
+			a.flash("Packed; deleting the originals was canceled")
 		}
 	}
 	a.reload()
-	if len(errs) > 0 {
+	if errs = append(errs, kept...); len(errs) > 0 {
 		a.errorBox("Pack", errs...)
 	}
+}
+
+// packNames gives each of paths an archive of its own in dir. The name is
+// the file's without its extension, or with it when "a.txt" and "a.md" would
+// otherwise share an archive.
+func packNames(dir string, paths []string, ext string) []string {
+	short := func(p string) string {
+		b := filepath.Base(p)
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			return b
+		}
+		if s := strings.TrimSuffix(b, filepath.Ext(b)); s != "" {
+			return s
+		}
+		return b
+	}
+	count := map[string]int{}
+	for _, p := range paths {
+		count[strings.ToLower(short(p))]++
+	}
+	used := map[string]bool{}
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		stem := short(p)
+		if count[strings.ToLower(stem)] > 1 {
+			stem = filepath.Base(p)
+		}
+		name := stem
+		for n := 2; used[strings.ToLower(name)]; n++ {
+			name = fmt.Sprintf("%s(%d)", stem, n)
+		}
+		used[strings.ToLower(name)] = true
+		out[i] = filepath.Join(dir, name+"."+ext)
+	}
+	return out
+}
+
+// jobInside returns an archive written to p or somewhere beneath it.
+func jobInside(jobs map[string][]string, p string) string {
+	for d := range jobs {
+		if fsys.IntoItself(p, d) {
+			return d
+		}
+	}
+	return ""
+}
+
+// storesFolders reports whether an external archiver is known to store
+// folders with everything in them. Some (arj) only do so with an option.
+func storesFolders(cmd string) bool {
+	f := strings.Fields(cmd)
+	if len(f) == 0 {
+		return false
+	}
+	switch strings.TrimSuffix(strings.ToLower(filepath.Base(f[0])), ".exe") {
+	case "7z", "7za", "7zz", "7zr", "rar":
+		return true
+	}
+	return false
 }
 
 // unpackDialog is Alt+F6: unpack the selected archives.
@@ -239,7 +352,7 @@ func (a *App) unpackDialog() {
 		a.flash("No archive selected")
 		return
 	}
-	target := a.other().Dir
+	target := a.other().realDir()
 	if a.single {
 		target = a.cur().Dir
 	}
@@ -262,6 +375,7 @@ func (a *App) unpackDialog() {
 	dest := a.absFrom(target)
 	var errs []string
 	total := 0
+	canceled := false
 	for _, arc := range arcs {
 		d := dest
 		if separate {
@@ -273,6 +387,10 @@ func (a *App) unpackDialog() {
 		}
 		n, err := a.unpack(arc, d, pat)
 		total += n
+		if errors.Is(err, fsys.ErrCanceled) {
+			canceled = true
+			break
+		}
 		if err != nil {
 			errs = append(errs, filepath.Base(arc)+": "+err.Error())
 		}
@@ -280,6 +398,10 @@ func (a *App) unpackDialog() {
 	a.reload()
 	if len(errs) > 0 {
 		a.errorBox("Unpack", errs...)
+		return
+	}
+	if canceled {
+		a.flash(fmt.Sprintf("Canceled after %d files", total))
 		return
 	}
 	a.flash(fmt.Sprintf("%d files unpacked to %s", total, dest))
@@ -307,25 +429,85 @@ func (a *App) unpack(arc, dir string, pat fsys.Pattern) (int, error) {
 	if !pat.Empty() {
 		want = func(n string) bool { return pat.Match(filepath.Base(n)) }
 	}
-	// Ask once if anything would be overwritten.
-	if items, err := archive.List(arc); err == nil {
-		for _, it := range items {
-			if !it.IsDir && (want == nil || want(it.Name)) && fsys.Exists(filepath.Join(dir, filepath.FromSlash(it.Name))) {
-				if !a.yes("Files in "+dir+" would be overwritten. Continue? [Y]/n", it.Name) {
-					return 0, nil
-				}
-				break
-			}
-		}
+	// A damaged archive may still be good up to a point, so only a cancel
+	// ends it here; unpacking reports the damage.
+	items, err := a.listArchive(arc)
+	if errors.Is(err, fsys.ErrCanceled) {
+		return 0, err
 	}
-	var n int
-	var err error
-	a.runTask("Unpacking "+filepath.Base(arc), func(t *task) error {
+	return a.extract(arc, dir, items, want)
+}
+
+// listArchive reads an archive's contents in the background: a compressed
+// tar has to be unpacked to its end to find them.
+func (a *App) listArchive(path string) (items []archive.Item, err error) {
+	err = a.runTask("Reading "+filepath.Base(path), func(t *task) error {
+		t.Status(path)
+		var err error
+		items, err = archive.ListUntil(path, t.Canceled)
+		return err
+	})
+	return items, err
+}
+
+// extract unpacks the items that want accepts into dir, after asking about
+// anything doubtful. fsys.ErrCanceled means that the user stopped it.
+func (a *App) extract(arc, dir string, items []archive.Item, want func(string) bool) (int, error) {
+	total := archive.Total(items, want)
+	if !a.unpackOK(items, dir, want) || !a.sizeOK(arc, dir, total) {
+		return 0, fsys.ErrCanceled
+	}
+	n := 0
+	err := a.runTask("Unpacking "+filepath.Base(arc), func(t *task) error {
 		t.Status(arc)
-		n, err = archive.ExtractSome(arc, dir, want)
+		var err error
+		// Never more than the archive says it holds, which was checked.
+		n, err = archive.ExtractSome(arc, dir, want, archive.Monitor{
+			Max: total, Cancel: t.Canceled, Progress: func(done int64) { t.Progress(done, total) },
+		})
 		return err
 	})
 	return n, err
+}
+
+// An archive that unpacks to more than bombSize and bombRatio times its own
+// size is taken for a possible "zip bomb".
+const (
+	bombSize  = 1 << 30
+	bombRatio = 100
+)
+
+// sizeWarning says what is worrying about unpacking total bytes from an
+// archive of size bytes with free bytes on the disk (0 = unknown), or "".
+func sizeWarning(total, size int64, free uint64) string {
+	switch {
+	case free > 0 && uint64(total) > free:
+		return fmt.Sprintf("This unpacks to %s, but only %s is free.", human(total), human(int64(min(free, math.MaxInt64))))
+	case total > bombSize && total/bombRatio > size:
+		return fmt.Sprintf("This %s archive unpacks to %s: it may be made to fill the disk.", human(size), human(total))
+	}
+	return ""
+}
+
+// sizeOK asks before an archive is unpacked that may fill the disk. Enter
+// and a mouse click mean no.
+func (a *App) sizeOK(arc, dir string, total int64) bool {
+	var size int64
+	if fi, err := os.Stat(arc); err == nil {
+		size = fi.Size()
+	}
+	w := sizeWarning(total, size, fsys.VolumeInfo(dir).Free)
+	return w == "" || a.confirm("Unpack it anyway? "+w, arc)
+}
+
+// unpackOK asks once if unpacking items into dir would overwrite anything.
+func (a *App) unpackOK(items []archive.Item, dir string, want func(string) bool) bool {
+	for _, it := range items {
+		if !it.IsDir && (want == nil || want(it.Name)) && fsys.Exists(filepath.Join(dir, filepath.FromSlash(it.Name))) {
+			return a.confirm("Files in "+clipLeft(dir, a.lay.w-46)+" would be overwritten. Continue?", it.Name)
+		}
+	}
+	return true
 }
 
 // openArchive is Ctrl+PgDn.
@@ -336,7 +518,7 @@ func (a *App) openArchive() {
 	}
 	switch {
 	case archive.Detect(path).IsArchive():
-		a.browseArchive(path)
+		a.enterArchive(path)
 	case a.isArchive(path):
 		a.arcList(path)
 	default:
@@ -355,14 +537,12 @@ func (a *App) arcList(path string) {
 	a.viewer(path+" (contents)", out, false)
 }
 
-// browseArchive shows the files in an archive: F3/Enter view, F5 unpack
-// the selected files to the other panel, Del delete them from the archive.
-// WIN-COMPAT: FreeCommander opens archives as folders in the panel; Kooper
-// File shows them in a list over the panels.
+// browseArchive is F3 on an archive: all its files in one list. F3/Enter
+// view, F5 unpack the selected files to the other panel, Del delete them.
 func (a *App) browseArchive(path string) {
 	k := archive.Detect(path)
 	load := func() ([]archive.Item, error) {
-		all, err := archive.List(path)
+		all, err := a.listArchive(path)
 		if err != nil {
 			return nil, err
 		}
@@ -376,6 +556,9 @@ func (a *App) browseArchive(path string) {
 		return items, nil
 	}
 	items, err := load()
+	if errors.Is(err, fsys.ErrCanceled) {
+		return
+	}
 	if err != nil {
 		a.errorBox("Archive", err.Error())
 		return
@@ -406,12 +589,7 @@ func (a *App) browseArchive(path string) {
 		if lb.cur >= len(items) {
 			return
 		}
-		data, err := archive.ReadMember(path, items[lb.cur].Name, maxView)
-		if err != nil {
-			a.errorBox("View", err.Error())
-			return
-		}
-		a.viewer(path+" : "+items[lb.cur].Name, data, false)
+		a.viewMember(path, items[lb.cur].Name)
 	}
 	lb.keys = func(lb *listBox, ev *tcell.EventKey) int {
 		switch ev.Key() {
@@ -425,17 +603,14 @@ func (a *App) browseArchive(path string) {
 			for _, n := range names() {
 				want[n] = true
 			}
-			dest := a.other().Dir
+			dest := a.other().realDir()
 			if d, ok := a.input(fmt.Sprintf("Unpack %d files to:", len(want)), dest, inputOpts{title: "Unpack", complete: pathComplete(a.cur().Dir, true)}); ok && d != "" {
 				dest = a.absFrom(d)
-				var n int
-				var err error
-				a.runTask("Unpacking", func(t *task) error {
-					n, err = archive.ExtractSome(path, dest, func(s string) bool { return want[s] })
-					return err
-				})
+				n, err := a.extract(path, dest, items, func(s string) bool { return want[s] })
 				a.reload()
-				if err != nil {
+				if errors.Is(err, fsys.ErrCanceled) {
+					a.flash(fmt.Sprintf("Canceled after %d files", n))
+				} else if err != nil {
 					a.errorBox("Unpack", err.Error())
 				} else {
 					a.flash(fmt.Sprintf("%d files unpacked to %s", n, dest))
@@ -450,10 +625,17 @@ func (a *App) browseArchive(path string) {
 			for _, n := range names() {
 				del[n] = true
 			}
-			if !a.yes(fmt.Sprintf("Delete %d files from %s? [Y]/n", len(del), filepath.Base(path)), "") {
+			if !a.confirm(fmt.Sprintf("Delete %d files from %s?", len(del), filepath.Base(path)), "") {
 				return lbNone
 			}
-			if _, err := archive.Delete(path, del); err != nil {
+			err := a.runTask("Deleting from "+filepath.Base(path), func(t *task) error {
+				_, err := archive.Delete(path, del, archive.Monitor{Cancel: t.Canceled})
+				return err
+			})
+			if errors.Is(err, fsys.ErrCanceled) {
+				return lbNone
+			}
+			if err != nil {
 				a.errorBox("Delete", err.Error())
 				return lbNone
 			}

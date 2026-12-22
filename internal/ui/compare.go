@@ -116,12 +116,12 @@ func (a *App) compareFolders() {
 
 // sameContent compares two files byte for byte.
 func sameContent(p1, p2 string, cancel func() bool) (bool, error) {
-	f1, err := os.Open(p1)
+	f1, err := fsys.OpenRegular(p1)
 	if err != nil {
 		return false, err
 	}
 	defer f1.Close()
-	f2, err := os.Open(p2)
+	f2, err := fsys.OpenRegular(p2)
 	if err != nil {
 		return false, err
 	}
@@ -159,6 +159,17 @@ type syncOp struct {
 	size   int64
 	why    string
 	skip   bool
+
+	conflict bool  // the files differ and neither is newer: the user picks a side
+	altSize  int64 // size of the file on the other side of a conflict
+}
+
+// turn makes a conflict copy the other way.
+func (op *syncOp) turn(toLeft bool) {
+	if op.toLeft != toLeft {
+		op.toLeft = toLeft
+		op.size, op.altSize = op.altSize, op.size
+	}
 }
 
 // synchronize is Alt+S: FreeCommander's Synchronize folders. It works out
@@ -166,8 +177,8 @@ type syncOp struct {
 func (a *App) synchronize() {
 	a.single = false
 	l, r := a.panels[0].Dir, a.panels[1].Dir
-	if fsys.Inside(l, r) || fsys.Inside(r, l) {
-		a.errorBox("Synchronize", "one folder is inside the other")
+	if fsys.InsideDir(l, r) || fsys.InsideDir(r, l) {
+		a.errorBox("Synchronize", "the folders are the same, or one is inside the other")
 		return
 	}
 	dir, sub, mirror, content := 2, true, false, false
@@ -182,16 +193,20 @@ func (a *App) synchronize() {
 		return
 	}
 	var plan []syncOp
+	var unread []string
 	err := a.runTask("Comparing folders", func(t *task) error {
-		lf, err := scanTree(l, sub, a.cfg.ShowHidden, t)
+		lf, lbad, err := scanTree(l, sub, a.cfg.ShowHidden, t)
 		if err != nil {
 			return err
 		}
-		rf, err := scanTree(r, sub, a.cfg.ShowHidden, t)
+		rf, rbad, err := scanTree(r, sub, a.cfg.ShowHidden, t)
 		if err != nil {
 			return err
 		}
-		plan = syncPlan(lf, rf, dir, mirror)
+		// What could not be read is unknown, not missing: without a full
+		// picture of both sides nothing is deleted.
+		unread = append(lbad, rbad...)
+		plan = syncPlan(lf, rf, dir, mirror && len(unread) == 0)
 		if content {
 			for rel, li := range lf {
 				ri, ok := rf[rel]
@@ -204,17 +219,31 @@ func (a *App) synchronize() {
 					return err
 				}
 				if !eq {
-					plan = append(plan, syncOp{rel: rel, toLeft: dir == 1, size: li.Size(), why: "content differs"})
+					op := syncOp{rel: rel, toLeft: dir == 1, size: li.Size(), why: "content differs"}
+					if dir == 2 {
+						op = conflictOp(rel, li, ri, "content differs")
+					}
+					plan = append(plan, op)
 				}
 			}
 			sort.Slice(plan, func(i, j int) bool { return plan[i].rel < plan[j].rel })
 		}
+		plan = withoutUnread(plan, unread)
 		return nil
 	})
 	if err != nil {
 		if !errors.Is(err, fsys.ErrCanceled) {
 			a.errorBox("Synchronize", err.Error())
 		}
+		return
+	}
+	if len(unread) > 0 && !a.yes(
+		fmt.Sprintf("%d items could not be read. Leave them out, and delete nothing?", len(unread)),
+		strings.Join(unread, ", ")) {
+		return
+	}
+	if len(plan) == 0 && len(unread) > 0 {
+		a.info("Synchronize", "No differences in what could be read.")
 		return
 	}
 	if len(plan) == 0 {
@@ -232,30 +261,62 @@ func sameTime(t1, t2 time.Time) bool {
 	return d < timeSlack && d > -timeSlack
 }
 
-// scanTree lists everything under root by relative path.
-func scanTree(root string, sub, hidden bool, t *task) (map[string]os.FileInfo, error) {
-	out := map[string]os.FileInfo{}
-	err := filepath.Walk(root, func(p string, fi os.FileInfo, err error) error {
-		if err != nil || p == root {
-			return nil
+// conflictOp is a step for two files that differ though neither is newer.
+// It starts unticked, pointing left to right.
+func conflictOp(rel string, l, r os.FileInfo, why string) syncOp {
+	return syncOp{rel: rel, size: l.Size(), altSize: r.Size(), conflict: true, skip: true,
+		why: "conflict: " + why + ", ←/→ picks the copy to make"}
+}
+
+// withoutUnread drops the steps for items that could not be read, or that
+// are inside such a folder.
+func withoutUnread(plan []syncOp, unread []string) []syncOp {
+	out := plan[:0]
+	for _, op := range plan {
+		known := true
+		for _, u := range unread {
+			known = known && !fsys.Inside(op.rel, u)
+		}
+		if known {
+			out = append(out, op)
+		}
+	}
+	return out
+}
+
+// scanTree lists everything under root by relative path. unread has the
+// items that could not be read; a root that cannot be read is an error.
+func scanTree(root string, sub, hidden bool, t *task) (out map[string]os.FileInfo, unread []string, err error) {
+	out = map[string]os.FileInfo{}
+	err = filepath.Walk(root, func(p string, fi os.FileInfo, err error) error {
+		if p == root {
+			return err
 		}
 		if t.Canceled() {
 			return fsys.ErrCanceled
 		}
-		if !hidden && strings.HasPrefix(fi.Name(), ".") {
-			if fi.IsDir() {
+		if !hidden && strings.HasPrefix(filepath.Base(p), ".") {
+			if fi != nil && fi.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		rel, _ := filepath.Rel(root, p)
-		out[rel] = fi
+		if fi != nil {
+			out[rel] = fi
+		}
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) { // not just deleted meanwhile
+				unread = append(unread, rel)
+			}
+			return nil
+		}
 		if fi.IsDir() && !sub {
 			return filepath.SkipDir
 		}
 		return nil
 	})
-	return out, err
+	return out, unread, err
 }
 
 // syncPlan works out the copies (and deletions) that make the trees
@@ -293,7 +354,13 @@ func syncPlan(lf, rf map[string]os.FileInfo, dir int, mirror bool) []syncOp {
 				}
 			case fi.ModTime().Sub(o.ModTime()) > timeSlack:
 				plan = append(plan, syncOp{rel: rel, toLeft: toLeft, size: fi.Size(), why: "newer"})
-			case dir != 2 && (fi.Size() != o.Size() || o.ModTime().Sub(fi.ModTime()) > timeSlack):
+			case dir == 2:
+				// The older file is dealt with from the other side, which
+				// also makes one step, not two, of a conflict.
+				if !toLeft && fi.Size() != o.Size() && o.ModTime().Sub(fi.ModTime()) <= timeSlack {
+					plan = append(plan, conflictOp(rel, fi, o, "same date, other size"))
+				}
+			case fi.Size() != o.Size() || o.ModTime().Sub(fi.ModTime()) > timeSlack:
 				why := "differs"
 				if o.ModTime().Sub(fi.ModTime()) > timeSlack {
 					why = "target is newer"
@@ -355,7 +422,8 @@ func (op syncOp) String() string {
 }
 
 // reviewPlan shows the plan: Space ticks or unticks a step, Enter runs
-// the ticked steps, Esc cancels.
+// the ticked steps, Esc cancels. On a conflict Left and Right choose which
+// way to copy, and tick it.
 func (a *App) reviewPlan(plan []syncOp) bool {
 	lb := &listBox{full: true, footer: "Space tick/untick   Enter synchronize   Esc cancel"}
 	fill := func() {
@@ -377,6 +445,12 @@ func (a *App) reviewPlan(plan []syncOp) bool {
 			fill()
 			return lbNone
 		}
+		if k := ev.Key(); (k == tcell.KeyLeft || k == tcell.KeyRight) && plan[lb.cur].conflict {
+			plan[lb.cur].turn(k == tcell.KeyLeft)
+			plan[lb.cur].skip = false
+			fill()
+			return lbNone
+		}
 		return lbPass
 	}
 	return a.runList(lb) >= 0
@@ -386,41 +460,73 @@ func (a *App) reviewPlan(plan []syncOp) bool {
 func (a *App) runPlan(l, r string, plan []syncOp) {
 	var errs []string
 	done := 0
-	var total int64
+	var gone []string // to delete: done first, and together
 	for _, op := range plan {
-		if !op.skip && !op.del {
-			total += op.size
+		if op.del && !op.skip {
+			root := r
+			if op.toLeft {
+				root = l
+			}
+			gone = append(gone, filepath.Join(root, op.rel))
 		}
 	}
+	side := func(op syncOp) (src, dst string) {
+		src, dst = filepath.Join(l, op.rel), filepath.Join(r, op.rel)
+		if op.toLeft {
+			src, dst = dst, src
+		}
+		return src, dst
+	}
 	err := a.runTask("Synchronizing", func(t *task) error {
-		var bytes int64
+		remove := trash.MoveAll
+		if !a.cfg.UseTrash {
+			remove = func(paths []string, step func(int, string) bool) []error {
+				out := make([]error, len(paths))
+				for i, p := range paths {
+					step(i, p)
+					out[i] = fsys.Remove(p, t.Canceled)
+				}
+				return out
+			}
+		}
+		for _, err := range remove(gone, t.step(len(gone))) {
+			switch {
+			case errors.Is(err, trash.ErrStopped), errors.Is(err, fsys.ErrCanceled):
+				return fsys.ErrCanceled
+			case err != nil:
+				errs = append(errs, err.Error())
+			default:
+				done++
+			}
+		}
+		// A folder's own size says nothing: count what is in it.
+		var bytes, total int64
+		for i, op := range plan {
+			if op.skip || op.del {
+				continue
+			}
+			if op.dir {
+				src, _ := side(op)
+				_, plan[i].size = fsys.TreeSize(src, t.Canceled)
+			}
+			total += plan[i].size
+		}
 		for _, op := range plan {
-			if op.skip {
+			if op.skip || op.del {
 				continue
 			}
 			if t.Canceled() {
 				return fsys.ErrCanceled
 			}
-			src, dst := filepath.Join(l, op.rel), filepath.Join(r, op.rel)
-			if op.toLeft {
-				src, dst = dst, src
-			}
+			src, dst := side(op)
 			t.Status(op.rel)
+			base := bytes
+			progress := func(n int64) { t.Progress(base+n, total) }
 			var err error
-			switch {
-			case op.del:
-				if a.cfg.UseTrash {
-					err = trash.Move(dst)
-				} else {
-					err = fsys.Remove(dst)
-				}
-			case op.dir:
-				err = fsys.Copy(src, dst)
-			default:
-				if err = os.MkdirAll(filepath.Dir(dst), 0o755); err == nil {
-					base := bytes
-					err = fsys.CopyFile(src, dst, func(n int64) { t.Progress(base+n, total) }, t.Canceled)
-				}
+			if op.dir {
+				err = fsys.Copy(src, dst, progress, t.Canceled)
+			} else if err = os.MkdirAll(filepath.Dir(dst), 0o755); err == nil {
+				err = fsys.CopyFile(src, dst, progress, t.Canceled)
 			}
 			bytes += op.size
 			t.Progress(bytes, total)

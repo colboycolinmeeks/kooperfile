@@ -104,7 +104,7 @@ right mouse button opens the context menu for the selection.
 |---|---|
 | F1 / Shift+F1 | Help / view settings menu |
 | F2 | Rename (with several items selected: multi rename) |
-| F3 | View (an archive opens in the archive browser; a folder shows its size) |
+| F3 | View (an archive lists all its files; a folder shows its size) |
 | F4 / Shift+F4 | Edit / create a file and edit it |
 | F5 / Shift+F5 | Copy with dialog / copy at once to the other panel |
 | F6 / Shift+F6 | Move with dialog / move at once |
@@ -124,9 +124,11 @@ right mouse button opens the context menu for the selection.
 | Alt+`+` / Alt+`-` | Select / unselect files with the same extension |
 | letters | Quick search: ↑/↓ next match, Space selects, Esc closes it |
 | Ctrl+X / Ctrl+C / Ctrl+V | Cut / copy / paste files |
+| Ctrl+Z | Undo the last rename or move |
 | Alt+Ins / Shift+Alt+Ins / Ctrl+Alt+Ins | Copy paths / names / the folder as text |
 | Enter | Open: folder, archive, checksum file (verify), program, or the file |
 | Alt+Enter / Shift+Enter, Alt+A | Properties / attributes and timestamp |
+| Alt+P | Unix permissions |
 | Backspace, Ctrl+PgUp / Ctrl+Home | Up one level / root |
 | Alt+← / Alt+→ / Alt+↓ | Back / forward / history |
 | Alt+↑, Alt+F | Favorites |
@@ -138,7 +140,7 @@ right mouse button opens the context menu for the selection.
 | Alt+V / Alt+S | Compare folders / synchronize |
 | Alt+M | Multi rename |
 | Ctrl+K | Create checksums |
-| Ctrl+PgDn | Open archive |
+| Enter, Ctrl+PgDn | Open an archive as a folder |
 | Ctrl+Space / Ctrl+D | Command line / shell |
 | Alt+1 … Alt+0 | Favorite tools |
 | Alt+C | Comment |
@@ -169,8 +171,29 @@ split, combine and synchronize run in the background with a progress bar, and
 Esc asks whether to cancel.
 
 When a copied file already exists you're asked: **[Y]es, [A]ll, [O]lder all,
-[N]o, [S]kip all, [R]ename**. The copy dialog can set the same for the whole
+[N]o, [S]kip all, [R]ename**. Press the letter or click the choice; Enter keeps
+the existing file, as it does whenever something would be replaced. The copy
+dialog can set the same for the whole
 job, and has an *Only files* filter.
+
+**Undo (Ctrl+Z)** takes back renames, multi renames and moves, the last 20 of
+the session. It never overwrites anything: an item whose old name is taken
+again is reported and stays where it is. Files a move replaced cannot come back.
+
+**Archives** (zip, tar, tar.gz, tar.bz2) open as folders in the panel. F3 views
+a file and F5 copies out, or in from the other panel; Del deletes from the
+archive. Commands that need real files are switched off there. File → Test
+archive reads an archive to its end to find damage, and Update archive adds the
+selected files that are new or newer. tar.bz2 archives can only be read.
+
+**Permissions (Alt+P)** takes what `chmod` takes (`644`, `u+x,go-w`, `a=rX`), or
+choose them per owner, group and others. With *Include subfolders*, links are
+left alone.
+
+**History:** commands, folders and searches are kept between sessions in
+`history.json` next to the settings, readable only by you. Turn it off in
+Settings (which deletes the file) or empty it with Tools → Clear history. In the
+Search dialog, Ctrl+P and Ctrl+N recall earlier entries.
 
 Name filters (select group, set filter, search, copy) take FreeCommander's
 syntax: `*.txt;*.doc` (either), `pdf&inv` (both), `~*.bak` (all but), or

@@ -24,7 +24,7 @@ func (a *App) commandLine() {
 		}
 		e.insert(s + " ")
 	}
-	line, ok := a.input(clipLeft(p.Dir, a.lay.w-4)+">", "", inputOpts{
+	line, ok := a.input(clipLeft(p.realDir(), a.lay.w-4)+">", "", inputOpts{
 		bottom:   true,
 		history:  a.cmdHist,
 		complete: func(s string) []string { return a.completeWord(s) },
@@ -44,7 +44,7 @@ func (a *App) commandLine() {
 					insert(e, quote(path))
 				}
 			case tcell.KeyCtrlSpace:
-				insert(e, quote(p.Dir))
+				insert(e, quote(p.realDir()))
 			default:
 				return false
 			}
@@ -55,9 +55,10 @@ func (a *App) commandLine() {
 		return
 	}
 	a.cmdHist = append(a.cmdHist, line)
-	if len(a.cmdHist) > 100 {
+	if len(a.cmdHist) > maxCommands {
 		a.cmdHist = a.cmdHist[1:]
 	}
+	a.saveHistory()
 	if f := strings.Fields(line); len(f) > 0 && (f[0] == "cd" || f[0] == "chdir") {
 		dir := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(line, f[0]), " "))
 		dir = strings.Trim(dir, `"'`)
@@ -67,7 +68,7 @@ func (a *App) commandLine() {
 		a.chdir(a.hook, a.absFrom(dir))
 		return
 	}
-	if err := a.runForeground(a.shellCmd(line), p.Dir, true); err != nil {
+	if err := a.runForeground(a.shellCmd(line), p.realDir(), true); err != nil {
 		a.flash(err.Error())
 	}
 }
@@ -76,7 +77,7 @@ func (a *App) commandLine() {
 func (a *App) completeWord(s string) []string {
 	i := wordStart(s)
 	var out []string
-	for _, c := range completePath(a.cur().Dir, s[i:], false) {
+	for _, c := range completePath(a.cur().realDir(), s[i:], false) {
 		out = append(out, s[:i]+c)
 	}
 	return out
@@ -86,7 +87,7 @@ func (a *App) completeWord(s string) []string {
 // WIN-COMPAT: FreeCommander opens a DOS box (cmd.exe); Kooper File runs
 // $SHELL (cmd.exe on Windows) in the same terminal.
 func (a *App) shell() {
-	err := a.runForegroundMsg(execCommand(a.shellPath()), a.cur().Dir, false,
+	err := a.runForegroundMsg(execCommand(a.shellPath()), a.cur().realDir(), false,
 		"(( )) "+AppName+" shelled - type exit to return.")
 	if err != nil {
 		a.flash(err.Error())
@@ -98,12 +99,12 @@ func (a *App) shell() {
 func (a *App) backupSettings() {
 	home, _ := os.UserHomeDir()
 	dir, ok := a.input("Back up the settings to folder:", filepath.Join(home, "kf-settings-backup"),
-		inputOpts{title: "Settings", complete: pathComplete(a.cur().Dir, true)})
+		inputOpts{title: "Settings", complete: pathComplete(a.cur().realDir(), true)})
 	if !ok || dir == "" {
 		return
 	}
 	dir = a.absFrom(dir)
-	if err := a.cfg.Save(); err != nil {
+	if err := a.saveConfig(); err != nil {
 		a.errorBox("Backup", err.Error())
 		return
 	}
@@ -112,7 +113,7 @@ func (a *App) backupSettings() {
 		return
 	}
 	n := 0
-	for _, f := range []string{a.cfg.File(), filepath.Join(a.cfg.Dir(), "comments.json")} {
+	for _, f := range []string{a.cfg.File(), a.commentsFile()} {
 		data, err := os.ReadFile(f)
 		if err != nil {
 			continue
@@ -131,7 +132,7 @@ func (a *App) backupSettings() {
 func (a *App) restoreSettings() {
 	home, _ := os.UserHomeDir()
 	dir, ok := a.input("Restore the settings from folder:", filepath.Join(home, "kf-settings-backup"),
-		inputOpts{title: "Settings", complete: pathComplete(a.cur().Dir, true)})
+		inputOpts{title: "Settings", complete: pathComplete(a.cur().realDir(), true)})
 	if !ok || dir == "" {
 		return
 	}
@@ -141,7 +142,7 @@ func (a *App) restoreSettings() {
 		a.errorBox("Restore", err.Error())
 		return
 	}
-	if !a.yes("Replace the current settings with the backup? [Y]/n", dir) {
+	if !a.confirm("Replace the current settings with the backup?", dir) {
 		return
 	}
 	path := a.cfg.File()
@@ -151,11 +152,17 @@ func (a *App) restoreSettings() {
 		a.errorBox("Restore", err.Error())
 		return
 	}
+	a.applyOptions()
+	var notesErr error
 	if data, err := os.ReadFile(filepath.Join(dir, "comments.json")); err == nil {
-		_ = os.WriteFile(filepath.Join(a.cfg.Dir(), "comments.json"), data, 0o600)
+		notesErr = a.notes.Replace(data)
 	}
 	a.th = NewTheme(a.cfg.Scheme)
 	a.relayout()
 	a.reload()
-	a.flash("Settings restored; restart to reload the comments")
+	if notesErr != nil {
+		a.errorBox("Restore", notesErr.Error())
+		return
+	}
+	a.flash("Settings restored")
 }

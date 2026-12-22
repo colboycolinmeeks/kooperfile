@@ -11,13 +11,15 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"golang.org/x/text/encoding/charmap"
+
+	"github.com/colboycolinmeeks/kooperfile/internal/fsys"
 )
 
 // maxView is how much of a file the internal viewer loads.
 const maxView = 32 << 20
 
 func readForView(path string) ([]byte, bool, error) {
-	f, err := os.Open(path)
+	f, err := fsys.OpenRegular(path)
 	if err != nil {
 		return nil, false, err
 	}
@@ -304,7 +306,7 @@ func (a *App) viewSearch(v *viewState) {
 			v.top = v.found - rows/3
 		}
 		v.clamp(a.lay.w, rows)
-		switch a.lineAsk("Found! <CR-continues> <Esc-Stops here> <SpBar-Returns>", "Searching for string....: "+v.term, " ", '\n') {
+		switch a.lineAsk("Found! <CR-continues> <Esc-Stops here> <SpBar-Returns>", "", "Searching for string....: "+v.term, " ", '\n') {
 		case '\n':
 			from = hit + 1
 		case ' ':

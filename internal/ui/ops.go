@@ -63,7 +63,7 @@ func (a *App) absFrom(p string) string {
 		}
 	}
 	if !filepath.IsAbs(p) {
-		p = filepath.Join(a.cur().Dir, p)
+		p = filepath.Join(a.cur().realDir(), p)
 	}
 	return filepath.Clean(p)
 }
@@ -106,8 +106,11 @@ func (a *App) openCurrent() {
 
 func (a *App) openFile(path string, e fsys.Entry) {
 	switch {
+	case a.cur().arc != nil:
+		a.viewFile(path)
+		return
 	case archive.Detect(path).IsArchive():
-		a.browseArchive(path)
+		a.enterArchive(path)
 		return
 	case a.isArchive(path):
 		a.arcList(path)
@@ -195,7 +198,7 @@ func (a *App) viewCurrent() {
 		a.sizeOf([]string{path})
 		return
 	}
-	if archive.Detect(path).IsArchive() {
+	if archive.Detect(path).IsArchive() && a.cur().arc == nil {
 		a.browseArchive(path)
 		return
 	}
@@ -203,6 +206,12 @@ func (a *App) viewCurrent() {
 }
 
 func (a *App) viewFile(path string) {
+	if v := a.cur().arc; v != nil {
+		if n := v.node(path); n != nil && len(n.Raw) > 0 {
+			a.viewMember(v.path, n.Raw[len(n.Raw)-1])
+			return
+		}
+	}
 	data, trunc, err := readForView(path)
 	if err != nil {
 		a.errorBox("View", err.Error())
@@ -261,7 +270,7 @@ func (a *App) printSelected() {
 	if len(files) == 0 {
 		return
 	}
-	if !a.yes(fmt.Sprintf("Print %d files? [Y]/n", len(files)), "") {
+	if !a.yes(fmt.Sprintf("Print %d files?", len(files)), "") {
 		return
 	}
 	if err := a.printFile(files...); err != nil {
@@ -289,6 +298,10 @@ var deleteNames = []string{"Move to the trash", "Delete permanently", "Wipe (ove
 func (a *App) deleteDialog(op int) {
 	sel := a.selection()
 	if len(sel) == 0 {
+		return
+	}
+	if a.cur().arc != nil {
+		a.deleteFromArchive(sel)
 		return
 	}
 	if op == opTrash && !a.cfg.UseTrash {
@@ -324,6 +337,23 @@ func (a *App) deletePaths(paths []string, op, passes int) {
 	var errs []string
 	done := map[string]bool{}
 	err := a.runTask(deleteNames[op], func(t *task) error {
+		if op == opTrash {
+			stopped := false
+			for i, err := range trash.MoveAll(paths, t.step(len(paths))) {
+				switch {
+				case errors.Is(err, trash.ErrStopped):
+					stopped = true
+				case err != nil:
+					errs = append(errs, err.Error())
+				default:
+					done[paths[i]] = true
+				}
+			}
+			if stopped {
+				return fsys.ErrCanceled
+			}
+			return nil
+		}
 		for i, p := range paths {
 			if t.Canceled() {
 				return fsys.ErrCanceled
@@ -332,12 +362,10 @@ func (a *App) deletePaths(paths []string, op, passes int) {
 			t.Progress(int64(i), int64(len(paths)))
 			var err error
 			switch op {
-			case opTrash:
-				err = trash.Move(p)
 			case opWipe:
 				err = fsys.Wipe(p, passes, t.Canceled)
 			default:
-				err = fsys.Remove(p)
+				err = fsys.Remove(p, t.Canceled)
 			}
 			if errors.Is(err, fsys.ErrCanceled) {
 				return err
@@ -350,10 +378,12 @@ func (a *App) deletePaths(paths []string, op, passes int) {
 		}
 		return nil
 	})
+	var gone []string
 	for p := range done {
-		_ = a.notes.Set(p, "")
+		gone = append(gone, p)
 		a.unmark(p)
 	}
+	a.noteErr(a.notes.Delete(gone...))
 	a.reload()
 	switch {
 	case len(errs) > 0:
@@ -412,7 +442,8 @@ func (a *App) rename(path string) {
 		a.errorBox("Rename", err.Error())
 		return
 	}
-	a.notes.Move(path, dst)
+	a.noteErr(a.notes.Move([2]string{path, dst}))
+	a.pushUndo(undoStep{what: "rename of " + old, rename: true, items: [][2]string{{path, dst}}})
 	p := a.cur()
 	if p.Marked[old] {
 		delete(p.Marked, old)
@@ -425,6 +456,14 @@ func (a *App) rename(path string) {
 }
 
 // ---------------------------------------------------------------- comments
+
+// noteErr reports comments that could not be saved after a file operation
+// that itself succeeded.
+func (a *App) noteErr(err error) {
+	if err != nil {
+		a.errorBox("Comments", err.Error())
+	}
+}
 
 // comment is Alt+C: a description stored for the file (FreeCommander
 // keeps these in descript.ion; Kooper File keeps its own store).
@@ -454,15 +493,22 @@ func (a *App) properties() {
 	if len(sel) == 0 {
 		return
 	}
+	if a.cur().arc != nil {
+		a.arcProperties(sel)
+		return
+	}
 	if len(sel) > 1 {
 		var files, dirs int
 		var bytes int64
-		a.runTask("Properties", func(t *task) error {
+		err := a.runTask("Properties", func(t *task) error {
 			for _, p := range sel {
+				if t.Canceled() {
+					return fsys.ErrCanceled
+				}
 				t.Status(p)
 				if fi, err := os.Stat(p); err == nil && fi.IsDir() {
 					dirs++
-					n, b := fsys.TreeSize(p)
+					n, b := fsys.TreeSize(p, t.Canceled)
 					files += n
 					bytes += b
 				} else if err == nil {
@@ -470,8 +516,15 @@ func (a *App) properties() {
 					bytes += fi.Size()
 				}
 			}
+			if t.Canceled() {
+				return fsys.ErrCanceled
+			}
 			return nil
 		})
+		if err != nil {
+			a.flash("Canceled")
+			return
+		}
 		a.info("Properties",
 			fmt.Sprintf("%d items selected in %s", len(sel), a.cur().Dir),
 			fmt.Sprintf("Contains: %d files, %d folders", files, dirs),
@@ -501,10 +554,17 @@ func (a *App) properties() {
 	if fi.IsDir() {
 		kind = "Folder"
 		var n int
-		a.runTask("Size of "+filepath.Base(p), func(t *task) error {
-			n, size = fsys.TreeSize(p)
+		err := a.runTask("Size of "+filepath.Base(p), func(t *task) error {
+			n, size = fsys.TreeSize(p, t.Canceled)
+			if t.Canceled() {
+				return fsys.ErrCanceled
+			}
 			return nil
 		})
+		if err != nil {
+			a.flash("Canceled")
+			return
+		}
 		lines = append(lines, fmt.Sprintf("Contains:  %d files", n))
 		a.cur().sizes[filepath.Base(p)] = size
 	}
@@ -658,7 +718,7 @@ func (a *App) expandFor(cmd, f string, marked []string, extra ...string) string 
 		"%f", quote(f),
 		"%n", quote(notFlag(name)),
 		"%d", quote(a.cur().Dir),
-		"%o", quote(a.other().Dir),
+		"%o", quote(a.other().realDir()),
 		"%m", strings.Join(qm, " "),
 		"%%", "%",
 	)
@@ -668,6 +728,10 @@ func (a *App) expandFor(cmd, f string, marked []string, extra ...string) string 
 // runTool runs a favorite tool (Alt+1..0) on the selection: once with all
 // of it when the command uses %m, otherwise once per item.
 func (a *App) runTool(u config.UserFunc) {
+	if a.cur().arc != nil {
+		a.flash("Not possible inside an archive: copy the files out first (F5)")
+		return
+	}
 	paths := a.selection()
 	run := func(line string) {
 		if err := a.runForeground(a.shellCmd(line), a.cur().Dir, u.Pause); err != nil {
@@ -700,8 +764,9 @@ func (a *App) remember(key, s string) {
 		}
 	}
 	h = append(h, s)
-	if len(h) > 30 {
-		h = h[len(h)-30:]
+	if len(h) > maxInputs {
+		h = h[len(h)-maxInputs:]
 	}
 	a.inputHist[key] = h
+	a.saveHistory()
 }

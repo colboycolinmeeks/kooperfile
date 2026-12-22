@@ -62,6 +62,16 @@ func (a *App) createChecksums() {
 		})
 	}
 	dst := a.absFrom(target)
+	outs := []string{dst}
+	if each {
+		outs = nil
+		for _, f := range files {
+			outs = append(outs, f+"."+strings.ToLower(m))
+		}
+	}
+	if !a.replaceOK(outs...) {
+		return
+	}
 	var lines []string
 	var errs []string
 	written := 0
@@ -202,7 +212,7 @@ func (a *App) splitFile() {
 	size := "100M"
 	presets := []string{"(as typed)", "1440K (floppy)", "100M", "650M (CD)", "4095M (FAT32)"}
 	preset := 0
-	target := a.other().Dir
+	target := a.other().realDir()
 	var part int64
 	fields := []field{
 		fLabel(fmt.Sprintf("Split %s (%s)", e.Name, human(e.Size))),
@@ -235,17 +245,18 @@ func (a *App) splitFile() {
 		a.errorBox("Split", err.Error())
 		return
 	}
+	if fi, err := os.Stat(path); err == nil {
+		outs := fsys.SplitParts(filepath.Base(path), fi.Size(), dir, part)
+		if !a.replaceOK(append(outs, filepath.Join(dir, filepath.Base(path)+".split"))...) {
+			return
+		}
+	}
 	var parts []string
 	err := a.runTask("Splitting "+e.Name, func(t *task) error {
 		var err error
 		parts, err = fsys.SplitFile(path, dir, part, func(n int64) { t.Progress(n, e.Size) }, t.Canceled)
 		return err
 	})
-	if err != nil {
-		for _, p := range parts {
-			os.Remove(p)
-		}
-	}
 	a.reload()
 	switch {
 	case errors.Is(err, fsys.ErrCanceled):
@@ -269,7 +280,7 @@ func (a *App) combineFiles() {
 		a.errorBox("Combine", err.Error(), "Put the cursor on the .001 part or the .split file.")
 		return
 	}
-	target := filepath.Join(a.other().Dir, info.Name)
+	target := filepath.Join(a.other().realDir(), info.Name)
 	check := "size and SHA-256 are checked"
 	if info.SHA256 == "" {
 		check = "no .split file: the result cannot be checked"
@@ -281,7 +292,7 @@ func (a *App) combineFiles() {
 		return
 	}
 	dst := a.absFrom(target)
-	if fsys.Exists(dst) && !a.yes(filepath.Base(dst)+" exists. Replace it? [Y]/n", dst) {
+	if !a.replaceOK(dst) {
 		return
 	}
 	err = a.runTask("Combining "+info.Name, func(t *task) error {

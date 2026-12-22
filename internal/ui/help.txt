@@ -8,7 +8,7 @@
  │                            ───────────────────                            │
  │ F1 .................. This help.        Shift+F1  View settings menu      │
  │ F2 .................. Rename (several selected: Multi rename)             │
- │ F3 .................. View file (archive: browse it; folder: its size)    │
+ │ F3 .................. View file (archive: list all; folder: its size)     │
  │ F4 .................. Edit file.        Shift+F4  Create a file and edit  │
  │ F5 .................. Copy with dialog. Shift+F5  Copy at once            │
  │ F6 .................. Move with dialog. Shift+F6  Move at once            │
@@ -49,6 +49,7 @@
  │ Alt+Ins ............. Copy full path + name as text                       │
  │ Shift+Alt+Ins ....... Copy name as text                                   │
  │ Ctrl+Alt+Ins ........ Copy the folder path as text                        │
+ │ Ctrl+Z .............. Undo the last rename or move of this session        │
  ├───────────────────────────────────────────────────────────────────────────┤
  │                               >> Folders <<                               │
  │                               ─────────────                               │
@@ -68,9 +69,12 @@
  │                                ───────────                                │
  │ Alt+Enter ........... Properties                                          │
  │ Shift+Enter, Alt+A .. Attributes / timestamp                              │
+ │ Alt+P ............... Permissions: 644, u+x, go-w (not on Windows)        │
  │ Alt+M ............... Multi rename: [N] [N2-5] [E] [C] [D] [T] [P] masks  │
  │ Ctrl+K .............. Create checksums (MD5, SHA1, SHA256, SHA512)        │
- │ Ctrl+PgDn ........... Open archive                                        │
+ │ Ctrl+PgDn, Enter .... Open an archive as a folder: F3 views, F5 copies    │
+ │                       out (or in, from the other panel), Del deletes,     │
+ │                       Backspace leaves.  File menu: test, update archive  │
  │ Ctrl+Q .............. Quick view: the other side shows the file           │
  │ Alt+C ............... Comment (F9 shows comments in the file windows)     │
  ├───────────────────────────────────────────────────────────────────────────┤
@@ -94,11 +98,13 @@
  │                               ─────────────                               │
  │ Tab or Up/Down move between fields, Space or Left/Right change a choice   │
  │ or tick box, Enter confirms, Esc cancels.  In text fields Ctrl+U clears   │
- │ the line and Ctrl+W deletes a word.  Long jobs run in the background      │
+ │ the line and Ctrl+W deletes a word; in Search, Ctrl+P and Ctrl+N recall   │
+ │ earlier entries.  Long jobs run in the background                         │
  │ with a progress bar; Esc asks whether to cancel.                          │
  │                                                                           │
  │ When copying, a file that is already there brings up: [Y]es, [A]ll,       │
  │ [O]lder all (overwrite only older files), [N]o, [S]kip all, [R]ename.     │
+ │ Press the letter or click the choice; Enter keeps the existing file.      │
  │ The copy dialog sets the same for the whole job, with an Include only     │
  │ filter.                                                                   │
  ├───────────────────────────────────────────────────────────────────────────┤
@@ -138,6 +144,9 @@
  │ Favorite tools, launchers, favorites and external archivers (7z, rar,     │
  │ lha, arj) are defined there.  In commands %f %n %d %o %m are replaced by  │
  │ the file, its name, this folder, the other folder and the selection.      │
+ │                                                                           │
+ │ Commands, folders and searches are kept in history.json next to it; turn  │
+ │ that off in Settings, or empty it with Tools > Clear history.             │
  │                                                                           │
  │ This help is plain text and can be replaced: put your own kf.hlp next     │
  │ to the settings file.                                                     │

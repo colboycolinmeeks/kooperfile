@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/colboycolinmeeks/kooperfile/internal/archive"
 	"github.com/colboycolinmeeks/kooperfile/internal/fsys"
 )
 
@@ -34,6 +35,9 @@ type Panel struct {
 	hpos  int
 	sizes map[string]int64 // folder sizes worked out by Space / Ctrl+F9
 	saved []string         // Edit > Save selection
+
+	arc     *arcView                       // the archive Dir is in, or nil
+	openArc func(string) (*arcView, error) // reads an archive
 
 	dirMod time.Time // directory mtime when last read, for auto-refresh
 }
@@ -90,7 +94,16 @@ func (p *Panel) load(dir string, showHidden bool) error {
 		return err
 	}
 	var l *fsys.Listing
-	if p.Plain {
+	var arc *arcView
+	var arcSizes map[string]int64
+	if path, _, ok := archive.ArchivePath(abs); ok && p.openArc != nil {
+		if arc, err = p.openArc(path); err != nil {
+			return err
+		}
+		if l, arcSizes, err = arc.listing(abs, p.Plain, showHidden); err != nil {
+			return err
+		}
+	} else if p.Plain {
 		l = &fsys.Listing{Dir: abs}
 		if fi, err := os.Stat(abs); err != nil {
 			return err
@@ -127,7 +140,10 @@ func (p *Panel) load(dir string, showHidden bool) error {
 		p.OnlySel = false
 		p.fcur, p.ftop, p.dcur, p.dtop = 0, 0, 0, 0
 	}
-	p.Dir = abs
+	p.Dir, p.arc = abs, arc
+	if arc != nil {
+		p.sizes = arcSizes
+	}
 	p.Total = len(l.Files)
 	p.Files = p.applyFilters(l.Files, false)
 	p.Dirs = p.applyFilters(l.Dirs, true)
@@ -191,8 +207,8 @@ func (p *Panel) applyFilters(es []fsys.Entry, dirs bool) []fsys.Entry {
 
 // changed reports whether the directory was modified since it was read.
 func (p *Panel) changed() bool {
-	if p.Plain {
-		return false // a whole tree is too costly to watch
+	if p.Plain || p.arc != nil {
+		return false // a whole tree or archive is too costly to watch
 	}
 	fi, err := os.Stat(p.Dir)
 	return err == nil && !fi.ModTime().Equal(p.dirMod)
@@ -207,8 +223,8 @@ func (p *Panel) visit(dir string) {
 		p.hist = p.hist[:p.hpos+1]
 	}
 	p.hist = append(p.hist, dir)
-	if len(p.hist) > 50 {
-		p.hist = p.hist[len(p.hist)-50:]
+	if len(p.hist) > maxFolders {
+		p.hist = p.hist[len(p.hist)-maxFolders:]
 	}
 	p.hpos = len(p.hist) - 1
 }

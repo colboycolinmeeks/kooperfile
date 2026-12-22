@@ -200,7 +200,10 @@ type field struct {
 	off    bool // shown, but cannot be changed
 	binary bool // a tri-state field without "leave unchanged"
 	ed     *editLine
-	sel    *[2]int // runes selected at first when the field has focus; nil = all
+	sel    *[2]int  // runes selected at first when the field has focus; nil = all
+	hist   []string // earlier entries, the last one most recent (Ctrl+P, Ctrl+N)
+	hpos   int      // how far back in hist, 0 = what was typed
+	typed  string
 }
 
 func fText(label string, v *string) field { return field{kind: fkText, label: label, text: v} }
@@ -215,6 +218,31 @@ func fChoice(label string, v *int, opts ...string) field {
 func (f field) selecting(from, to int) field {
 	f.sel = &[2]int{from, to}
 	return f
+}
+
+// recall gives a text field earlier entries to go back to.
+func (f field) recall(hist []string) field {
+	f.hist = hist
+	return f
+}
+
+// older moves d entries back in a text field's history. It reports whether
+// the text changed.
+func (f *field) older(d int) bool {
+	to := clampInt(f.hpos+d, 0, len(f.hist))
+	if to == f.hpos {
+		return false
+	}
+	if f.hpos == 0 {
+		f.typed = *f.text
+	}
+	f.hpos = to
+	*f.text = f.typed
+	if to > 0 {
+		*f.text = f.hist[len(f.hist)-to]
+	}
+	f.ed.set(*f.text)
+	return true
 }
 
 func (f *field) focusable() bool { return f.kind != fkLabel && !f.off }
@@ -405,6 +433,12 @@ func (a *App) form(title string, fields []field, o formOpts) bool {
 			var f *field
 			if cur < nb {
 				f = &fields[cur]
+			}
+			if f != nil && f.kind == fkText && (k == tcell.KeyCtrlP || k == tcell.KeyCtrlN) {
+				if f.older(map[bool]int{true: 1, false: -1}[k == tcell.KeyCtrlP]) {
+					changed()
+				}
+				continue
 			}
 			if f != nil && f.kind == fkText && k != tcell.KeyUp && k != tcell.KeyDown {
 				if handled, ch := f.ed.key(ev); handled {

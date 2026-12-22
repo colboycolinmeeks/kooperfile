@@ -88,12 +88,12 @@ func ReadDir(dir string, showHidden bool) (*Listing, error) {
 			l.Files = append(l.Files, e)
 		}
 	}
-	sortDirs(l.Dirs)
+	SortDirs(l.Dirs)
 	return l, nil
 }
 
-// sortDirs keeps ".." first and sorts the rest by name, case-insensitively.
-func sortDirs(d []Entry) {
+// SortDirs keeps ".." first and sorts the rest by name, case-insensitively.
+func SortDirs(d []Entry) {
 	sort.SliceStable(d, func(i, j int) bool {
 		if d[i].Name == ".." {
 			return d[j].Name != ".."

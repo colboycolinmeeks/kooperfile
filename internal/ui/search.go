@@ -3,9 +3,7 @@ package ui
 import (
 	"bufio"
 	"bytes"
-	"crypto/sha256"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -50,21 +48,22 @@ const maxHits = 5000
 // date and size, or for duplicate files.
 func (a *App) search() {
 	o := a.srch
-	o.in = a.cur().Dir
+	o.in = a.cur().realDir()
 	var namePat fsys.Pattern
 	var since time.Time
 	var minB, maxB int64 = -1, -1
 	if !a.form("Search", []field{
-		fText("Name (*.go;*.md or words):", &o.name),
-		fText("Search in:", &o.in),
+		fText("Name (*.go;*.md or words):", &o.name).recall(a.inputHist["search"]),
+		fText("Search in:", &o.in).recall(a.inputHist["searchin"]),
 		fCheck("Include subfolders", &o.sub),
-		fText("Containing text:", &o.text),
+		fText("Containing text:", &o.text).recall(a.inputHist["searchtext"]),
 		fCheck("Match case", &o.matchCase),
 		fText("Changed in the last ... days:", &o.newer),
 		fText("Size at least (e.g. 10K):", &o.minSize),
 		fText("Size at most (e.g. 2M):", &o.maxSize),
 		fCheck("List folders too", &o.folders),
 		fCheck("Find duplicate files (same size and content)", &o.dupes),
+		fLabel("Ctrl+P / Ctrl+N: earlier / later names, folders and texts"),
 	}, formOpts{ok: "Find", width: 72, validate: func() string {
 		var err error
 		if namePat, err = fsys.ParsePattern(o.name, true); err != nil {
@@ -97,6 +96,11 @@ func (a *App) search() {
 		return
 	}
 	a.srch = o
+	if o.name != "*" {
+		a.remember("search", o.name)
+	}
+	a.remember("searchin", a.absFrom(o.in))
+	a.remember("searchtext", o.text)
 	root := a.absFrom(o.in)
 	var hits []hit
 	needle := []byte(o.text)
@@ -174,7 +178,7 @@ func (a *App) search() {
 
 // grep reports whether a file contains needle, and the first line with it.
 func grep(path string, needle []byte, fold bool, cancel func() bool) (string, bool) {
-	f, err := os.Open(path)
+	f, err := fsys.OpenRegular(path)
 	if err != nil {
 		return "", false
 	}
@@ -231,7 +235,7 @@ func (a *App) duplicates(hits []hit) []hit {
 			var order []string
 			for _, h := range bySize[s] {
 				t.Status(h.path)
-				sum, err := hashOf(h.path)
+				sum, err := fsys.HashFile(h.path, "SHA256", t.Canceled)
 				if err != nil {
 					continue
 				}
@@ -253,19 +257,6 @@ func (a *App) duplicates(hits []hit) []hit {
 		return nil
 	})
 	return out
-}
-
-func hashOf(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return string(h.Sum(nil)), nil
 }
 
 // showHits lists search results: Enter goes to the file, F3 views, F4
@@ -346,7 +337,7 @@ func (a *App) showHits(root string, hits []hit, dupes bool) {
 				del = append(del, hits[j].path)
 				idx = append(idx, j)
 			}
-			if !a.yes(fmt.Sprintf("Move %d items to the trash? [Y]/n", len(del)), "") {
+			if !a.confirm(fmt.Sprintf("Move %d items to the trash?", len(del)), "") {
 				continue
 			}
 			op := opTrash

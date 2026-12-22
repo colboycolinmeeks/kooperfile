@@ -188,6 +188,8 @@ func (a *App) handleKey(ev *tcell.EventKey) {
 		a.do("cut")
 	case k.k == tcell.KeyCtrlY:
 		a.do("quickfilter")
+	case k.k == tcell.KeyCtrlZ:
+		a.do("undo")
 	case k.k == tcell.KeyCtrlSpace:
 		a.do("run")
 	case k.k == tcell.KeyCtrlBackslash, k.k == tcell.KeyHome && k.ctrl:
@@ -248,6 +250,8 @@ func (a *App) altRune(k key) {
 		a.do("goto")
 	case 'm':
 		a.do("multirename")
+	case 'p':
+		a.do("permissions")
 	case 'q', 'x':
 		a.do("exit")
 	case 's':

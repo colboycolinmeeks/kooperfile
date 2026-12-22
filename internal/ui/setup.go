@@ -83,6 +83,7 @@ func (a *App) setup() {
 		}, func() { c.EnterAction = cycle(c.EnterAction, config.EnterOpen, config.EnterView, config.EnterEdit) },
 			"Archives, checksum files and programs are always handled specially"},
 		{"Start in saved directories", func() string { return yesNo(c.RestoreDirs) }, func() { c.RestoreDirs = !c.RestoreDirs }, "Save remembers both windows' directories"},
+		{"Save the history", func() string { return yesNo(c.SaveHistory) }, func() { c.SaveHistory = !c.SaveHistory; a.saveHistory() }, "Commands, folders and searches; No deletes the file (Tools > Clear history too)"},
 		{"Editor (F4)", func() string { return orDefault(c.Editor, a.editorCmdDefault()) }, str("Editor command", &c.Editor), "Empty uses $VISUAL, then $EDITOR"},
 		{"Shell (Ctrl+D)", func() string { return orDefault(c.Shell, a.shellPath()) }, str("Shell", &c.Shell), "Empty uses $SHELL"},
 		{"Print command", func() string { return orDefault(c.PrintCommand, "lp / lpr") }, str("Print command", &c.PrintCommand), "Files are appended to this command"},
@@ -100,7 +101,7 @@ func (a *App) setup() {
 		case *tcell.EventKey:
 			switch ev.Key() {
 			case tcell.KeyEscape:
-				if dirty && a.yes("Save the settings before leaving? [Y]/n", "") {
+				if dirty && a.yes("Save the settings before leaving?", "") {
 					a.saveSetup()
 				}
 				return
@@ -181,11 +182,11 @@ func (a *App) saveSetup() {
 	c.LeftSort = string(a.panels[0].Sort)
 	c.RightSort = string(a.panels[1].Sort)
 	if c.RestoreDirs {
-		c.LeftDir, c.RightDir = a.panels[0].Dir, a.panels[1].Dir
+		c.LeftDir, c.RightDir = a.panels[0].realDir(), a.panels[1].realDir()
 	} else {
 		c.LeftDir, c.RightDir = "", ""
 	}
-	if err := c.Save(); err != nil {
+	if err := a.saveConfig(); err != nil {
 		a.errorBox("Save setup", err.Error())
 		return
 	}
@@ -194,7 +195,7 @@ func (a *App) saveSetup() {
 
 // editConfig opens the setup file in the editor and reloads it after.
 func (a *App) editConfig() {
-	if err := a.cfg.Save(); err != nil {
+	if err := a.saveConfig(); err != nil {
 		a.errorBox("Setup", err.Error())
 		return
 	}
@@ -209,6 +210,7 @@ func (a *App) editConfig() {
 		return
 	}
 	*a.cfg = *nc
+	a.applyOptions()
 	a.th = NewTheme(a.cfg.Scheme)
 	a.relayout()
 	a.reload()

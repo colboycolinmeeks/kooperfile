@@ -220,6 +220,9 @@ func (a *App) saveSelectionFile() {
 	if !ok || file == "" {
 		return
 	}
+	if !a.replaceOK(a.absFrom(file)) {
+		return
+	}
 	if err := os.WriteFile(a.absFrom(file), []byte(strings.Join(names, "\n")+"\n"), 0o644); err != nil {
 		a.errorBox("Save selection", err.Error())
 		return
@@ -234,7 +237,7 @@ func (a *App) loadSelectionFile() {
 	if !ok || file == "" {
 		return
 	}
-	f, err := os.Open(a.absFrom(file))
+	f, err := fsys.OpenRegular(a.absFrom(file))
 	if err != nil {
 		a.errorBox("Load selection", err.Error())
 		return

@@ -22,7 +22,13 @@ type command struct {
 }
 
 func (a *App) addCmd(group, id, label, keys string, run func()) *command {
-	c := &command{id: id, group: group, label: label, keys: keys, run: run}
+	c := &command{id: id, group: group, label: label, keys: keys, run: func() {
+		if why := a.blocked(id); why != "" {
+			a.flash(why)
+			return
+		}
+		run()
+	}}
 	a.cmds[id] = c
 	a.cmdList = append(a.cmdList, c)
 	return c
@@ -41,7 +47,8 @@ func (a *App) item(id string) mItem {
 	if !ok {
 		panic("unknown command " + id)
 	}
-	return mItem{text: c.label, keys: c.keys, do: c.run, check: c.check, off: c.off}
+	return mItem{text: c.label, keys: c.keys, do: c.run, check: c.check,
+		off: func() bool { return a.blocked(id) != "" || c.off != nil && c.off() }}
 }
 
 func (a *App) items(ids ...string) []mItem {
@@ -83,18 +90,22 @@ func (a *App) buildCommands() {
 	a.addCmd(F, "pack", "P&ack...", "Alt+F5", a.packDialog).off = a.noSel
 	a.addCmd(F, "unpack", "&Unpack...", "Alt+F6", a.unpackDialog).off = a.noSel
 	a.addCmd(F, "openarchive", "Open arc&hive", "Ctrl+PgDn", a.openArchive)
+	a.addCmd(F, "testarchive", "Test archi&ve", "", a.testArchives)
+	a.addCmd(F, "update", "Update archi&ve...", "", a.updateArchive).off = a.noSel
 	a.addCmd(F, "checksums", "Create chec&ksums...", "Ctrl+K", a.createChecksums).off = a.noSel
 	a.addCmd(F, "verify", "Verify checksums", "", a.verifyChecksums)
 	a.addCmd(F, "split", "Sp&lit...", "", a.splitFile)
 	a.addCmd(F, "combine", "Com&bine files...", "", a.combineFiles)
 	a.addCmd(F, "properties", "Propert&ies...", "Alt+Enter", a.properties).off = a.noSel
 	a.addCmd(F, "attributes", "A&ttributes/Timestamp...", "Shift+Enter, Alt+A", a.attributes).off = a.noSel
+	a.addCmd(F, "permissions", "Permissions...", "Alt+P", a.permissions).off = func() bool { return !fsys.HasPerms || a.noSel() }
 	a.addCmd(F, "search", "&Search...", "Ctrl+F, Alt+F7", a.search)
 	a.addCmd(F, "print", "Pri&nt", "", a.printSelected).off = a.noSel
 	a.addCmd(F, "comment", "C&omment...", "Alt+C", a.comment).off = a.noSel
 	a.addCmd(F, "exit", "E&xit", "Alt+F4, Alt+X", a.exit)
 
 	// Edit
+	a.addCmd(E, "undo", "Un&do rename or move", "Ctrl+Z", a.undoLast)
 	a.addCmd(E, "cut", "Cu&t", "Ctrl+X", func() { a.clipFiles(true) }).off = a.noSel
 	a.addCmd(E, "copyclip", "&Copy", "Ctrl+C", func() { a.clipFiles(false) }).off = a.noSel
 	a.addCmd(E, "paste", "&Paste", "Ctrl+V", a.pasteFiles).off = func() bool { return len(a.clip.paths) == 0 }
@@ -197,6 +208,7 @@ func (a *App) buildCommands() {
 	a.addCmd(T, "savesettings", "Sa&ve settings", "", a.saveSetup)
 	a.addCmd(T, "backup", "&Backup all settings...", "", a.backupSettings)
 	a.addCmd(T, "restore", "R&estore all settings...", "", a.restoreSettings)
+	a.addCmd(T, "clearhistory", "&Clear history...", "", a.clearHistory)
 	a.addCmd(T, "definetools", "&Define favorite tools...", "", a.editConfig)
 	a.addCmd(T, "run", "&Run... (command line)", "Ctrl+Space", a.commandLine)
 	a.addCmd(T, "shell", "S&hell", "Ctrl+D", a.shell)
@@ -219,12 +231,12 @@ func (a *App) buildMenus() {
 			return a.items("open", "openwith", "view", "edit", "newfile", "-",
 				"copydlg", "copy", "movedlg", "move", "delete", "delperm", "wipe", "-",
 				"rename", "multirename", "comparefiles", "-",
-				"pack", "unpack", "openarchive", "-",
+				"pack", "unpack", "openarchive", "testarchive", "update", "-",
 				"checksums", "verify", "split", "combine", "-",
-				"properties", "attributes", "comment", "search", "print", "-", "exit")
+				"properties", "attributes", "permissions", "comment", "search", "print", "-", "exit")
 		}},
 		{"&Edit", func() []mItem {
-			return append(a.items("cut", "copyclip", "paste", "-",
+			return append(a.items("undo", "-", "cut", "copyclip", "paste", "-",
 				"selectall", "selectfiles", "selgroup", "selext", "filterext", "selname", "invert", "invertfiles", "-",
 				"unselall", "unselgroup", "unselext", "unselname", "-",
 				"selother", "selboth", "savesel", "restoresel", "selsave", "selload", "-"),
@@ -248,7 +260,7 @@ func (a *App) buildMenus() {
 					}}}, a.items("-", "refresh", "swap", "same", "onlysel", "resetview")...)...)...)...)
 		}},
 		{"&Tools", func() []mItem {
-			return append(a.items("settings", "savesettings", "backup", "restore", "-"),
+			return append(a.items("settings", "savesettings", "backup", "restore", "clearhistory", "-"),
 				append([]mItem{{text: "&Favorite tools", sub: a.toolsMenu}},
 					a.items("definetools", "-", "run", "shell")...)...)
 		}},
@@ -313,7 +325,7 @@ func (a *App) contextMenuAt(x, y int) {
 	}
 	items := a.items("open", "openwith", "view", "edit", "-")
 	if len(sel) == 1 && a.isArchive(sel[0]) {
-		items = append(items, a.items("openarchive", "unpack", "-")...)
+		items = append(items, a.items("openarchive", "unpack", "testarchive", "-")...)
 	}
 	if len(sel) == 1 {
 		if _, ok := fsys.HashMethodFor(sel[0]); ok {
@@ -322,7 +334,7 @@ func (a *App) contextMenuAt(x, y int) {
 	}
 	items = append(items, a.items("cut", "copyclip", "-", "copydlg", "movedlg", "rename", "delete", "-", "pack", "checksums")...)
 	items = append(items, mItem{text: "Favorite &tools", sub: a.toolsMenu}, mItem{text: "Copy to c&lipboard", sub: func() []mItem { return a.items("clippath", "clipname", "clipdir") }})
-	items = append(items, a.items("-", "comment", "attributes", "properties")...)
+	items = append(items, a.items("-", "comment", "attributes", "permissions", "properties")...)
 	a.popupAt(x, y, items)
 }
 

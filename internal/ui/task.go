@@ -44,6 +44,16 @@ func (t *task) Progress(done, total int64) {
 // Canceled reports whether the user pressed Esc and confirmed.
 func (t *task) Canceled() bool { return t.cancel.Load() }
 
+// step returns a callback for work on total items: it shows the current
+// one and how many are done, and is false once the user cancels.
+func (t *task) step(total int) func(done int, item string) bool {
+	return func(done int, item string) bool {
+		t.Status(item)
+		t.Progress(int64(done), int64(total))
+		return !t.Canceled()
+	}
+}
+
 // UI runs f on the UI goroutine and waits for it, so a worker can ask a
 // question (overwrite? skip?) in the middle of its work.
 func (t *task) UI(f func()) {
@@ -120,7 +130,7 @@ func (a *App) runTask(title string, work func(t *task) error) error {
 // askCancel is "Do you really want to cancel the operation?". The worker
 // keeps going while the question is shown.
 func (a *App) askCancel(t *task) {
-	if a.yes("Do you really want to cancel the operation? [Y]/n", t.title) {
+	if a.yes("Do you really want to cancel the operation?", t.title) {
 		t.cancel.Store(true)
 	}
 }

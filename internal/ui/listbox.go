@@ -119,7 +119,7 @@ func (a *App) runList(lb *listBox) int {
 			a.text(x+2, ly+i, w-4, lb.items[idx], st)
 		}
 		if len(lb.items) == 0 {
-			a.centre(x+1, x+w-2, ly+n/2, "(empty)", t.Border)
+			a.centre(x+1, x+w-2, ly+n/2, "(empty)", t.Title)
 		}
 	})
 	defer pop()

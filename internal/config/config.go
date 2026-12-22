@@ -121,6 +121,7 @@ type Config struct {
 	LeftSort       string     `json:"left_sort"`
 	RightSort      string     `json:"right_sort"`
 	RestoreDirs    bool       `json:"restore_dirs"`
+	SaveHistory    bool       `json:"save_history"`
 	LeftDir        string     `json:"left_dir,omitempty"`
 	RightDir       string     `json:"right_dir,omitempty"`
 	Favorites      []Favorite `json:"favorites"`
@@ -140,6 +141,7 @@ func Default() *Config {
 		UseTrash:     true,
 		ConfirmErase: true,
 		ConfirmOver:  true,
+		SaveHistory:  true,
 		EnterAction:  EnterOpen,
 		LeftSort:     "name",
 		RightSort:    "name",

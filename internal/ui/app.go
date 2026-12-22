@@ -4,6 +4,8 @@
 package ui
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,6 +91,9 @@ type App struct {
 	srch searchOpts // last search settings
 	mren renameOpts // last multi-rename settings
 
+	undo    []undoStep // renames and moves, the last one at the end
+	lastArc *arcView   // the archive read last
+
 	tasks       int          // background tasks running
 	asking      int          // of those, how many wait for an answer
 	pendingSync []*syncEvent // test syncs held back while a task runs
@@ -97,6 +102,8 @@ type App struct {
 	lastClk time.Time
 	clkX    int
 	clkY    int
+
+	savedScheme, savedDisplay string // what the settings file has while an option overrides it
 
 	loadDir string // directory kf was started in
 
@@ -115,14 +122,10 @@ type syncEvent struct {
 // New prepares an App on an initialised screen.
 func New(scr tcell.Screen, cfg *config.Config, opt Options) *App {
 	a := &App{scr: scr, cfg: cfg, opt: opt, stop: make(chan struct{}), exited: make(chan struct{})}
-	if opt.Display != "" {
-		cfg.Display = opt.Display
-	}
-	if opt.Scheme != "" {
-		cfg.Scheme = opt.Scheme
-	}
+	a.applyOptions()
 	a.th = NewTheme(cfg.Scheme)
-	a.notes = comments.Open(filepath.Join(cfg.Dir(), "comments.json"))
+	var notesErr error
+	a.notes, notesErr = comments.Open(a.commentsFile())
 	cwd, _ := os.Getwd()
 	a.loadDir = cwd
 	a.inputHist = map[string][]string{}
@@ -146,12 +149,22 @@ func New(scr tcell.Screen, cfg *config.Config, opt Options) *App {
 	}
 	a.panels[0] = newPanel("", fsys.ParseSort(cfg.LeftSort))
 	a.panels[1] = newPanel("", fsys.ParseSort(cfg.RightSort))
+	histErr := a.loadHistory()
 	for i, d := range []string{left, right} {
 		if err := a.panels[i].load(d, cfg.ShowHidden); err != nil {
 			a.flash(err.Error())
 			_ = a.panels[i].load(cwd, cfg.ShowHidden)
 		}
 		a.panels[i].visit(a.panels[i].Dir)
+	}
+	for _, p := range a.panels {
+		p.openArc = a.readArc
+	}
+	if histErr != nil {
+		a.flash("The history cannot be read: " + histErr.Error())
+	}
+	if notesErr != nil {
+		a.flash(notesErr.Error())
 	}
 	scr.EnableMouse()
 	scr.SetStyle(a.th.Screen)
@@ -169,6 +182,7 @@ func (a *App) Run() error {
 		a.redraw()
 		a.handleMain(a.next())
 	}
+	a.saveHistory()
 	a.writeCwd()
 	return nil
 }
@@ -369,6 +383,9 @@ func (a *App) reload() {
 		if err := p.load(p.Dir, a.cfg.ShowHidden); err != nil {
 			// The directory vanished: climb until something exists.
 			d := p.Dir
+			if p.arc != nil && !errors.Is(err, fs.ErrNotExist) {
+				d = p.arc.path // the archive cannot be read any more
+			}
 			for {
 				parent := filepath.Dir(d)
 				if parent == d || p.load(parent, a.cfg.ShowHidden) == nil {
@@ -392,7 +409,7 @@ func (a *App) autoRefresh() {
 func (a *App) chdir(s int, dir string) bool {
 	p := a.panels[s]
 	if err := p.load(dir, a.cfg.ShowHidden); err != nil {
-		a.errorBox("Cannot change directory", err.Error())
+		a.arcError("Cannot change directory", err)
 		return false
 	}
 	p.visit(p.Dir)
@@ -404,11 +421,40 @@ func (a *App) writeCwd() {
 	if a.opt.CwdFile == "" {
 		return
 	}
-	_ = os.WriteFile(a.opt.CwdFile, []byte(a.cur().Dir+"\n"), 0o600)
+	_ = os.WriteFile(a.opt.CwdFile, []byte(a.cur().realDir()+"\n"), 0o600)
+}
+
+// commentsFile is where the comments are kept.
+func (a *App) commentsFile() string { return filepath.Join(a.cfg.Dir(), "comments.json") }
+
+// applyOptions puts the display options of the command line over the
+// settings, remembering the settings for saveConfig.
+func (a *App) applyOptions() {
+	a.savedScheme, a.savedDisplay = a.cfg.Scheme, a.cfg.Display
+	if a.opt.Scheme != "" {
+		a.cfg.Scheme = a.opt.Scheme
+	}
+	if a.opt.Display != "" {
+		a.cfg.Display = a.opt.Display
+	}
+}
+
+// saveConfig saves the settings. An option such as --mono is for this run
+// only, so the saved setting stays, unless the user changed it meanwhile.
+func (a *App) saveConfig() error {
+	c := *a.cfg
+	if a.opt.Scheme != "" {
+		c.Scheme = a.savedScheme
+	}
+	if a.opt.Display != "" {
+		c.Display = a.savedDisplay
+	}
+	return c.Save()
 }
 
 // setScheme switches the colour scheme at once.
 func (a *App) setScheme(s string) {
+	a.opt.Scheme = "" // the user's choice replaces --mono or --ansi
 	a.cfg.Scheme = s
 	a.th = NewTheme(s)
 }
