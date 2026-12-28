@@ -260,6 +260,11 @@ func (a *App) next() tcell.Event {
 			if _, ok := ev.Data().(taskWake); ok {
 				return ev
 			}
+			if m, ok := ev.Data().(flashMsg); ok {
+				a.flash(string(m))
+				a.redraw()
+				continue
+			}
 			if a.tasks == 0 {
 				a.autoRefresh()
 			}
@@ -372,6 +377,14 @@ func (a *App) push(draw func()) func() {
 func (a *App) flash(msg string) {
 	a.message = msg
 	a.msgUntil = time.Now().Add(4 * time.Second)
+}
+
+// flashMsg is the payload of interrupt events that carry a flash message.
+type flashMsg string
+
+// postFlash is flash for other goroutines.
+func (a *App) postFlash(msg string) {
+	_ = a.scr.PostEvent(tcell.NewEventInterrupt(flashMsg(msg)))
 }
 
 func (a *App) cur() *Panel   { return a.panels[a.hook] }

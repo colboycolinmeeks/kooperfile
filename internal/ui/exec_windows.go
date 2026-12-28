@@ -12,7 +12,8 @@ import (
 // openDefault opens path with its associated application. It calls
 // ShellExecute directly rather than "cmd /c start", so a name holding
 // & | < > ^ or % is never read by cmd.exe as part of a command.
-func openDefault(path string) error {
+// ShellExecute itself reports a missing association, so report is not used.
+func openDefault(path string, _ func(msg string)) error {
 	verb, err := windows.UTF16PtrFromString("open")
 	if err != nil {
 		return err

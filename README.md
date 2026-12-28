@@ -225,7 +225,7 @@ UTF-8 are shown as DOS code page 437.
 
 - **Placeholders** (each one shell-quoted): `%f` file path, `%n` file name, `%d` active folder, `%o` other folder, `%m` the selection.
 - **`favorites`**: a favorite with `other` sets both panels.
-- **`launchers`**: open files of an extension with a program. Without one, the system's default application is used.
+- **`launchers`**: open files of an extension with a program. Without one, the system's default application is used. On Linux that is the one set with `xdg-mime default APP.desktop TYPE`; `kf` says so if there is none.
 - **`size_format`**: `short` (default) shows sizes as Finder does, `20 KB`, `5.5 MB`: in 1000s on macOS and in 1024s elsewhere, like FreeCommander and Windows. `bytes` shows exact sizes, `20,457`. The free space at the bottom of each panel follows the same setting. The bottom border always shows the other form for the file under the cursor. F12 changes it too.
 - **`enter_action`**: what Enter does to a file. `open` (default), `view` or `edit`.
 - **`archivers`**: external programs for 7z, xz, bz2, lzh, arj and rar, using `%a` archive, `%m` files and `%d` target folder. zip, tar and tar.gz are built in.

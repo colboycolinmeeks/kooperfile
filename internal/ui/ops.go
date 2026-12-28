@@ -162,9 +162,11 @@ func (a *App) launch(path string) {
 		}
 		return
 	}
-	if err := openDefault(path); err != nil {
+	if err := openDefault(path, a.postFlash); err != nil {
 		a.errorBox("Open", err.Error())
+		return
 	}
+	a.flash("Opening " + filepath.Base(path))
 }
 
 // openWith runs a program chosen by the user on the selection.

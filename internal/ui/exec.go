@@ -155,7 +155,21 @@ func isExecutable(path string, mode os.FileMode) bool {
 		}
 		return false
 	}
-	return mode.IsRegular() && mode.Perm()&0o111 != 0
+	return mode.IsRegular() && mode.Perm()&0o111 != 0 && !isMedia(path)
+}
+
+// isMedia reports whether the name is that of a picture, sound, video or
+// document. Shared, FAT and network drives often mark every file
+// executable; these must still open in their application.
+func isMedia(path string) bool {
+	switch strings.ToLower(extOf(path)) {
+	case "jpg", "jpeg", "png", "gif", "bmp", "webp", "tif", "tiff", "svg", "ico", "heic", "avif",
+		"mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "aac", "wma", "aif", "aiff", "mid", "midi",
+		"mp4", "m4v", "mkv", "webm", "avi", "mov", "wmv", "mpg", "mpeg", "ogv",
+		"pdf", "epub", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf":
+		return true
+	}
+	return false
 }
 
 func extOf(p string) string {
